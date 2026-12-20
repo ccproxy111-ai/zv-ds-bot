@@ -49,7 +49,7 @@
         "delete_files": true,
         "delete_stickers": true,
         "delete_links": true,
-        "delete_text": true
+        "delete_text": false
       }
     },
     "log_channel_id": "1541943342642892920"
