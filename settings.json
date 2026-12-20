@@ -28,8 +28,8 @@
         "delete_music": false,
         "delete_files": true,
         "delete_stickers": true,
-        "delete_links": false,
-        "delete_text": false
+        "delete_links": true,
+        "delete_text": true
       }
     },
     "log_channel_id": null
