@@ -34,7 +34,7 @@
       "1476687642249662494": {
         "delete_images": true,
         "delete_videos": true,
-        "delete_gifs": true,
+        "delete_gifs": false,
         "delete_music": true,
         "delete_files": true,
         "delete_stickers": true,
