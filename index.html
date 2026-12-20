@@ -55,7 +55,7 @@
     border-radius: 11px;
     background: linear-gradient(135deg, #5865f2, #8e5bf2);
     display: grid; place-items: center;
-    font-weight: 800; font-size: 19px; color: #fff;
+    color: #fff;
   }
   .brand-title { font-weight: 700; font-size: 17px; line-height: 1.2; }
   .brand-sub { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
@@ -177,6 +177,64 @@
   .save-status.saved { color: var(--green); }
   .save-status.error { color: #ff8a8d; white-space: normal; text-align: right; }
 
+  .hint-bar {
+    background: rgba(88, 101, 242, .12);
+    border: 1px solid rgba(88, 101, 242, .35);
+    color: #b9c2ff;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-size: 13px;
+    margin-bottom: 14px;
+    line-height: 1.45;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .card-head h2 { margin: 0; }
+  .ch-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card-head .ch-actions { margin: 0; }
+
+  .scope-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .scope-item {
+    display: flex; align-items: center; gap: 10px;
+    width: 100%;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background .12s, border-color .12s;
+  }
+  .scope-item:hover { background: #262b37; }
+  .scope-item.active { background: rgba(88, 101, 242, .18); border-color: rgba(88, 101, 242, .65); }
+  .sc-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .sc-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sc-sub { color: var(--muted); font-size: 12px; }
+  .scope-note {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin: 8px 0; font-size: 13px; color: var(--muted);
+  }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .badge.own { background: rgba(88, 101, 242, .18); border-color: rgba(88, 101, 242, .55); color: #c7ceff; }
+
   .row {
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
     padding: 10px 0;
@@ -195,7 +253,9 @@
     font-size: 19px; line-height: 1;
     background: var(--panel-2);
     border: 1px solid var(--border);
+    color: #cfd5e6;
   }
+  .ico.sm { width: 30px; height: 30px; font-size: 15px; border-radius: 9px; font-weight: 700; }
   .tint-blue { background: rgba(88, 101, 242, .20); }
   .tint-purple { background: rgba(142, 91, 242, .20); }
   .tint-pink { background: rgba(235, 69, 158, .20); }
@@ -204,22 +264,6 @@
   .tint-yellow { background: rgba(230, 195, 74, .20); }
   .tint-cyan { background: rgba(59, 183, 201, .20); }
   .tint-red { background: rgba(237, 66, 69, .20); }
-  .card-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-    margin-bottom: 4px;
-  }
-  .card-head h2 { margin: 0; }
-  .card-head .ch-actions { margin: 0; flex-wrap: wrap; }
-  .hint-bar {
-    background: rgba(88, 101, 242, .12);
-    border: 1px solid rgba(88, 101, 242, .35);
-    color: #b9c2ff;
-    border-radius: 10px;
-    padding: 9px 12px;
-    font-size: 13px;
-    margin-bottom: 14px;
-    line-height: 1.45;
-  }
   .switch {
     appearance: none; -webkit-appearance: none;
     width: 44px; height: 24px; flex: none;
@@ -238,36 +282,6 @@
   .switch:checked { background: var(--green); }
   .switch:checked::after { transform: translateX(20px); }
 
-  .radio-group { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-  .radio-row {
-    display: flex; gap: 10px; align-items: flex-start;
-    background: var(--panel-2);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 10px 12px;
-    cursor: pointer;
-  }
-  .radio-row small { color: var(--muted); }
-  .radio-row input { margin-top: 4px; accent-color: var(--accent); }
-  #channelBox { margin-top: 14px; }
-  .ch-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-  .ch-count { color: var(--muted); font-size: 13px; margin-left: auto; }
-  .channel-list {
-    max-height: 300px; overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 6px;
-    background: var(--panel-2);
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px;
-  }
-  .check-row {
-    display: flex; align-items: center; gap: 8px;
-    padding: 6px 8px; border-radius: 8px; cursor: pointer; min-width: 0;
-  }
-  .check-row:hover { background: #262b37; }
-  .check-row input { accent-color: var(--accent); flex: none; }
-  .ch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ch-cat { color: var(--muted); font-size: 12px; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90px; }
   .warn {
     margin-top: 10px;
     background: rgba(224, 163, 58, .12);
@@ -277,8 +291,6 @@
     padding: 9px 12px;
     font-size: 13px;
   }
-  .field .field-label { margin-top: 12px; }
-  .field .muted { margin-top: 6px; }
 
   @media (max-width: 820px) {
     main { padding: 14px; }
@@ -360,7 +372,8 @@
 (function () {
   'use strict';
 
-  var DEFAULTS = {
+  var RULE_KEYS = ['delete_images', 'delete_videos', 'delete_gifs', 'delete_music', 'delete_files', 'delete_stickers', 'delete_links', 'delete_text'];
+  var RULE_DEFAULTS = {
     delete_images: true,
     delete_videos: true,
     delete_gifs: true,
@@ -368,12 +381,8 @@
     delete_files: false,
     delete_stickers: false,
     delete_links: true,
-    delete_text: false,
-    log_channel_id: null,
-    channels_mode: 'all',
-    channels: []
+    delete_text: false
   };
-  var BOOL_KEYS = ['delete_images', 'delete_videos', 'delete_gifs', 'delete_music', 'delete_files', 'delete_stickers', 'delete_links', 'delete_text'];
   var RULE_ROWS = [
     { key: 'delete_images', icon: '🖼️', tint: 'tint-blue', title: 'Фото', sub: 'Картинки: png, jpg, webp, bmp, heic…' },
     { key: 'delete_videos', icon: '🎬', tint: 'tint-purple', title: 'Видео', sub: 'Видеофайлы: mp4, mov, webm, mkv…' },
@@ -399,6 +408,8 @@
   var settings = {};
   var settingsSha = null;
   var selectedGuildId = null;
+  var selectedScope = 'default';
+  var draft = null;
   var dirty = false;
   var saveTimer = null;
   var saveChain = Promise.resolve();
@@ -507,6 +518,7 @@
       if (!guilds.some(function (g) { return g.id === selectedGuildId; })) {
         selectedGuildId = guilds.length ? guilds[0].id : null;
       }
+      resetDraft();
       renderApp();
     });
   }
@@ -524,6 +536,92 @@
       conn = null;
       throw err;
     });
+  }
+
+  // ---------- rules model ----------
+  function fullRules(obj) {
+    var r = {};
+    RULE_KEYS.forEach(function (k) {
+      r[k] = (obj && typeof obj === 'object' && (k in obj)) ? !!obj[k] : !!RULE_DEFAULTS[k];
+    });
+    return r;
+  }
+
+  function noRules() {
+    var r = {};
+    RULE_KEYS.forEach(function (k) { r[k] = false; });
+    return r;
+  }
+
+  function copyRules(r) {
+    var out = {};
+    RULE_KEYS.forEach(function (k) { out[k] = !!(r && r[k]); });
+    return out;
+  }
+
+  function rulesCount(r) {
+    var n = 0;
+    RULE_KEYS.forEach(function (k) { if (r && r[k]) n++; });
+    return n;
+  }
+
+  function cfgForUi(gid) {
+    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null };
+    var raw = settings[gid];
+    if (!raw || typeof raw !== 'object') return cfg;
+    var rawChannels = raw.channels;
+    var isNew = ('default' in raw) || (rawChannels && typeof rawChannels === 'object' && !Array.isArray(rawChannels));
+    if (isNew) {
+      cfg.def = fullRules(raw['default']);
+      if (rawChannels && typeof rawChannels === 'object' && !Array.isArray(rawChannels)) {
+        Object.keys(rawChannels).forEach(function (cid) {
+          if (rawChannels[cid] && typeof rawChannels[cid] === 'object') cfg.channels[String(cid)] = fullRules(rawChannels[cid]);
+        });
+      }
+    } else {
+      var old = fullRules(raw);
+      if (raw.channels_mode === 'selected') {
+        cfg.def = noRules();
+        (Array.isArray(rawChannels) ? rawChannels : []).forEach(function (cid) {
+          cfg.channels[String(cid)] = copyRules(old);
+        });
+      } else {
+        cfg.def = old;
+      }
+    }
+    cfg.log_channel_id = raw.log_channel_id != null ? String(raw.log_channel_id) : null;
+    return cfg;
+  }
+
+  function cfgToStored(cfg) {
+    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null };
+    Object.keys(cfg.channels).forEach(function (cid) {
+      out.channels[String(cid)] = copyRules(cfg.channels[cid]);
+    });
+    return out;
+  }
+
+  function resetDraft() {
+    draft = selectedGuildId ? cfgForUi(selectedGuildId) : null;
+    selectedScope = 'default';
+  }
+
+  function scopeRules() {
+    if (!draft) return noRules();
+    if (selectedScope === 'default') return draft.def;
+    return draft.channels[selectedScope] || draft.def;
+  }
+
+  function hasOwnOverride() {
+    return !!(draft && selectedScope !== 'default' && draft.channels[selectedScope]);
+  }
+
+  function applyRulesChange(mutator) {
+    if (!draft) return;
+    if (selectedScope !== 'default' && !draft.channels[selectedScope]) {
+      draft.channels[selectedScope] = copyRules(draft.def);
+    }
+    mutator(scopeRules());
   }
 
   // ---------- rendering ----------
@@ -564,26 +662,13 @@
     }).join('');
   }
 
-  function cfgForUi(gid) {
-    var raw = settings[gid];
-    var cfg = Object.assign({}, DEFAULTS);
-    if (raw && typeof raw === 'object') {
-      Object.keys(DEFAULTS).forEach(function (k) { if (k in raw) cfg[k] = raw[k]; });
-    }
-    BOOL_KEYS.forEach(function (k) { cfg[k] = !!cfg[k]; });
-    cfg.channels_mode = cfg.channels_mode === 'selected' ? 'selected' : 'all';
-    cfg.channels = Array.isArray(cfg.channels) ? cfg.channels.map(String) : [];
-    cfg.log_channel_id = cfg.log_channel_id != null ? String(cfg.log_channel_id) : null;
-    return cfg;
-  }
-
-  function toggleRow(key, icon, tint, title, sub, checked, isRule) {
+  function toggleRow(key, icon, tint, title, sub, checked) {
     return '<label class="row">' +
       '<span class="row-main">' +
         '<span class="ico ' + tint + '">' + icon + '</span>' +
         '<span class="row-labels"><span class="row-title">' + esc(title) + '</span><span class="row-sub">' + esc(sub) + '</span></span>' +
       '</span>' +
-      '<input type="checkbox" class="switch" data-key="' + key + '"' + (isRule ? ' data-rule="1"' : '') + (checked ? ' checked' : '') + '>' +
+      '<input type="checkbox" class="switch" data-key="' + key + '"' + (checked ? ' checked' : '') + '>' +
       '</label>';
   }
 
@@ -613,62 +698,73 @@
         '</section>';
       return;
     }
+    if (!draft) resetDraft();
 
-    var cfg = cfgForUi(guild.id);
-    var channelSet = {};
-    cfg.channels.forEach(function (id) { channelSet[String(id)] = true; });
     var channels = Array.isArray(guild.channels) ? guild.channels : [];
+    var channelNames = {};
+    channels.forEach(function (c) { channelNames[String(c.id)] = c.name; });
+    if (selectedScope !== 'default' && !(selectedScope in channelNames)) selectedScope = 'default';
 
-    var channelRows = channels.length ? channels.map(function (c) {
-      return '<label class="check-row">' +
-        '<input type="checkbox" data-channel="' + esc(c.id) + '"' + (channelSet[String(c.id)] ? ' checked' : '') + '>' +
-        '<span class="ch-name"># ' + esc(c.name) + '</span>' +
-        (c.category ? '<span class="ch-cat">' + esc(c.category) + '</span>' : '') +
-        '</label>';
-    }).join('') : '<div class="muted small" style="padding:8px">На сервере нет текстовых каналов, доступных боту.</div>';
+    var total = RULE_KEYS.length;
+    var scopeButtons = '<button type="button" class="scope-item' + (selectedScope === 'default' ? ' active' : '') + '" data-scope="default">' +
+        '<span class="ico sm tint-blue">🌍</span>' +
+        '<span class="sc-text"><span class="sc-name">Все каналы</span><span class="sc-sub">по умолчанию · вкл: ' + rulesCount(draft.def) + ' из ' + total + '</span></span>' +
+      '</button>' +
+      channels.map(function (c) {
+        var cid = String(c.id);
+        var own = !!draft.channels[cid];
+        var r = own ? draft.channels[cid] : draft.def;
+        return '<button type="button" class="scope-item' + (selectedScope === cid ? ' active' : '') + '" data-scope="' + esc(cid) + '">' +
+          '<span class="ico sm">#</span>' +
+          '<span class="sc-text"><span class="sc-name"># ' + esc(c.name) + '</span><span class="sc-sub">' + (own ? 'свои правила' : 'как все') + ' · вкл: ' + rulesCount(r) + ' из ' + total + '</span></span>' +
+        '</button>';
+      }).join('');
 
-    var logOptions = '<option value="">— не вести логи —</option>' + channels.map(function (c) {
-      return '<option value="' + esc(c.id) + '"' + (cfg.log_channel_id === String(c.id) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
+    var scopeTitle, scopeNote;
+    if (selectedScope === 'default') {
+      scopeTitle = 'Все каналы';
+      scopeNote = '<span class="badge">🌍 Правила по умолчанию</span><span>Действуют в каналах, для которых не заданы свои правила.</span>';
+    } else {
+      var chName = channelNames[selectedScope] || selectedScope;
+      scopeTitle = '# ' + chName;
+      if (hasOwnOverride()) {
+        scopeNote = '<span class="badge own">🎯 Свои правила для #' + esc(chName) + '</span>' +
+          '<button type="button" class="btn small ghost" data-act="scope-reset">Сбросить к общим</button>';
+      } else {
+        scopeNote = '<span class="badge">📌 Как во всех каналах</span><span>Канал использует общие правила. Переключи любой пункт ниже — и для него появятся свои.</span>';
+      }
+    }
+
+    var rules = scopeRules();
+    var rulesHtml = RULE_ROWS.map(function (r) {
+      return toggleRow(r.key, r.icon, r.tint, r.title, r.sub, rules[r.key]);
     }).join('');
 
-    var rulesHtml = RULE_ROWS.map(function (r) {
-      return toggleRow(r.key, r.icon, r.tint, r.title, r.sub, cfg[r.key], true);
+    var logOptions = '<option value="">— не вести логи —</option>' + channels.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (draft.log_channel_id === String(c.id) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
     }).join('');
 
     els.panel.innerHTML =
       '<div class="panel-head"><h1>' + esc(guild.name) + '</h1><div class="save-status" id="saveStatus"></div></div>' +
-      '<div class="hint-bar">✨ Переключай правила и каналы — изменения сохраняются сами и применяются ботом в течение 20 секунд. Правила действуют для всех участников, включая администраторов.</div>' +
+      '<div class="hint-bar">✨ Выбери канал и настрой, что в нём удалять — у каждого канала свой набор правил. Изменения сохраняются сами и применяются ботом в течение 20 секунд. Правила действуют для всех участников, включая администраторов.</div>' +
 
       '<section class="card">' +
-        '<div class="card-head"><h2>🧹 Что удалять</h2>' +
+        '<div class="card-head"><h2>📺 Каналы</h2></div>' +
+        '<p class="card-sub">«Все каналы» — правила по умолчанию: они действуют там, где для канала не заданы свои. Нажми на канал, чтобы настроить его отдельно.</p>' +
+        '<div class="scope-list">' + scopeButtons + '</div>' +
+      '</section>' +
+
+      '<section class="card">' +
+        '<div class="card-head"><h2>🧹 Что удалять: ' + esc(scopeTitle) + '</h2>' +
           '<div class="ch-actions">' +
             '<button type="button" class="btn small" data-act="rules-all">Включить всё</button>' +
             '<button type="button" class="btn small ghost" data-act="rules-none">Выключить всё</button>' +
           '</div>' +
         '</div>' +
+        '<div class="scope-note">' + scopeNote + '</div>' +
         '<p class="card-sub">Бот удаляет сообщение, если в нём есть что-то из включённого.</p>' +
         rulesHtml +
         '<div class="warn" id="textWarn" hidden>⚠️ Включён пункт «Любой текст» — бот будет удалять любое сообщение, в котором есть текст.</div>' +
-      '</section>' +
-
-      '<section class="card">' +
-        '<h2>📺 Каналы</h2>' +
-        '<p class="card-sub">Где бот следит за порядком.</p>' +
-        '<div class="radio-group">' +
-          '<label class="radio-row"><input type="radio" name="chmode" value="all"' + (cfg.channels_mode === 'all' ? ' checked' : '') + '>' +
-            '<span><b>🌍 Во всех текстовых каналах</b><br><small>Бот следит за порядком везде на сервере</small></span></label>' +
-          '<label class="radio-row"><input type="radio" name="chmode" value="selected"' + (cfg.channels_mode === 'selected' ? ' checked' : '') + '>' +
-            '<span><b>🎯 Только в выбранных каналах</b><br><small>Отметь ниже каналы, в которых нужно удалять сообщения</small></span></label>' +
-        '</div>' +
-        '<div id="channelBox"' + (cfg.channels_mode === 'selected' ? '' : ' hidden') + '>' +
-          '<div class="ch-actions">' +
-            '<button type="button" class="btn small" data-act="all-ch">Выбрать все</button>' +
-            '<button type="button" class="btn small ghost" data-act="none-ch">Снять все</button>' +
-            '<span class="ch-count" id="chCount"></span>' +
-          '</div>' +
-          '<div class="channel-list">' + channelRows + '</div>' +
-          '<div class="warn" id="chWarn" hidden>Ни один канал не выбран — бот ничего не будет удалять.</div>' +
-        '</div>' +
       '</section>' +
 
       '<section class="card">' +
@@ -676,43 +772,11 @@
         '<div class="field">' +
           '<label class="field-label" for="logChannel">📝 Канал для логов</label>' +
           '<select id="logChannel">' + logOptions + '</select>' +
-          '<div class="muted small">Сюда бот пишет, кто что нарушил и когда. Не нужны логи — оставь «не вести логи».</div>' +
+          '<div class="muted small">Общий для всего сервера: сюда бот пишет, кто что нарушил и в каком канале. Не нужны логи — оставь «не вести логи».</div>' +
         '</div>' +
       '</section>';
 
-    updateChannelUi();
     updateRulesUi();
-  }
-
-  function updateChannelUi() {
-    var box = $('#channelBox', els.panel);
-    if (!box) return;
-    var modeEl = $('input[name=chmode]:checked', els.panel);
-    var mode = modeEl ? modeEl.value : 'all';
-    box.hidden = mode !== 'selected';
-    var boxes = $$('input[data-channel]', els.panel);
-    var checked = boxes.filter(function (b) { return b.checked; }).length;
-    var cnt = $('#chCount', els.panel);
-    if (cnt) cnt.textContent = 'выбрано ' + checked + ' из ' + boxes.length;
-    var warn = $('#chWarn', els.panel);
-    if (warn) warn.hidden = !(mode === 'selected' && checked === 0);
-  }
-
-  function readForm() {
-    var cfg = cfgForUi(selectedGuildId);
-    $$('input[data-key]', els.panel).forEach(function (el) { cfg[el.dataset.key] = el.checked; });
-    var modeEl = $('input[name=chmode]:checked', els.panel);
-    if (modeEl) cfg.channels_mode = modeEl.value;
-    cfg.channels = $$('input[data-channel]:checked', els.panel).map(function (el) { return String(el.dataset.channel); });
-    var logSel = $('#logChannel', els.panel);
-    cfg.log_channel_id = (logSel && logSel.value) ? String(logSel.value) : null;
-    var out = {
-      log_channel_id: cfg.log_channel_id,
-      channels_mode: cfg.channels_mode === 'selected' ? 'selected' : 'all',
-      channels: cfg.channels
-    };
-    BOOL_KEYS.forEach(function (k) { out[k] = !!cfg[k]; });
-    return out;
   }
 
   // ---------- saving ----------
@@ -747,8 +811,8 @@
 
   function doSave(gid) {
     if (!conn || !gid) return Promise.resolve();
-    if (gid === selectedGuildId && $('.panel-head', els.panel)) {
-      settings[gid] = readForm();
+    if (gid === selectedGuildId && draft) {
+      settings[gid] = cfgToStored(draft);
       setSaveStatus('saving', 'Сохранение…');
     }
     var text = JSON.stringify(settings, null, 2) + '\n';
@@ -785,25 +849,41 @@
   // ---------- events ----------
   els.panel.addEventListener('change', function (e) {
     var t = e.target;
-    if (t.matches && t.matches('input[data-key], input[data-channel], input[name=chmode], #logChannel')) {
-      updateChannelUi();
-      updateRulesUi();
+    if (!t.matches || !draft) return;
+    if (t.matches('input[data-key]')) {
+      var key = t.dataset.key;
+      var val = t.checked;
+      applyRulesChange(function (r) { r[key] = val; });
+      renderGuildPanel();
+      scheduleSave();
+    } else if (t.matches('#logChannel')) {
+      draft.log_channel_id = t.value ? String(t.value) : null;
       scheduleSave();
     }
   });
 
   els.panel.addEventListener('click', function (e) {
-    var btn = e.target.closest ? e.target.closest('[data-act]') : null;
+    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope]') : null;
     if (!btn) return;
+    if (btn.dataset.scope != null) {
+      if (btn.dataset.scope === selectedScope) return;
+      selectedScope = btn.dataset.scope;
+      renderGuildPanel();
+      return;
+    }
     var act = btn.dataset.act;
-    if (act === 'all-ch' || act === 'none-ch') {
-      $$('input[data-channel]', els.panel).forEach(function (b) { b.checked = act === 'all-ch'; });
-      updateChannelUi();
+    if (act === 'rules-all' || act === 'rules-none') {
+      if (!draft) return;
+      var value = act === 'rules-all';
+      applyRulesChange(function (r) { RULE_KEYS.forEach(function (k) { r[k] = value; }); });
+      renderGuildPanel();
       scheduleSave();
-    } else if (act === 'rules-all' || act === 'rules-none') {
-      $$('input[data-rule]', els.panel).forEach(function (b) { b.checked = act === 'rules-all'; });
-      updateRulesUi();
-      scheduleSave();
+    } else if (act === 'scope-reset') {
+      if (draft && selectedScope !== 'default') {
+        delete draft.channels[selectedScope];
+        renderGuildPanel();
+        scheduleSave();
+      }
     } else if (act === 'reload') {
       flushSave().then(reloadAll).catch(showReloadError);
     }
@@ -820,6 +900,7 @@
     if (id === selectedGuildId) return;
     flushSave().then(function () {
       selectedGuildId = id;
+      resetDraft();
       renderGuildList();
       renderGuildPanel();
     });
@@ -869,6 +950,8 @@
     settings = {};
     settingsSha = null;
     selectedGuildId = null;
+    draft = null;
+    selectedScope = 'default';
     dirty = false;
     showSetup({ repo: guessRepo() });
   });

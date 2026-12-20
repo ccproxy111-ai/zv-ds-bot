@@ -54,7 +54,12 @@ LINK_RE = re.compile(
     re.IGNORECASE,
 )
 
-DEFAULT_GUILD: dict[str, Any] = {
+RULE_KEYS = (
+    "delete_images", "delete_videos", "delete_gifs", "delete_music",
+    "delete_files", "delete_stickers", "delete_links", "delete_text",
+)
+
+DEFAULT_RULES: dict[str, bool] = {
     "delete_images": True,
     "delete_videos": True,
     "delete_gifs": True,
@@ -63,15 +68,13 @@ DEFAULT_GUILD: dict[str, Any] = {
     "delete_stickers": False,
     "delete_links": True,
     "delete_text": False,
-    "log_channel_id": None,
-    "channels_mode": "all",
-    "channels": [],
 }
 
-BOOL_KEYS = (
-    "delete_images", "delete_videos", "delete_gifs", "delete_music",
-    "delete_files", "delete_stickers", "delete_links", "delete_text",
-)
+DEFAULT_GUILD: dict[str, Any] = {
+    "default": dict(DEFAULT_RULES),
+    "channels": {},
+    "log_channel_id": None,
+}
 
 HI_MESSAGE = "Привет петушара 🐓"
 
@@ -83,26 +86,45 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
+def normalize_rules(raw: Any, fallback: dict[str, bool] | None = None) -> dict[str, bool]:
+    base = fallback if isinstance(fallback, dict) else DEFAULT_RULES
+    out: dict[str, bool] = {}
+    for key in RULE_KEYS:
+        if isinstance(raw, dict) and key in raw:
+            out[key] = bool(raw[key])
+        else:
+            out[key] = bool(base.get(key, DEFAULT_RULES[key]))
+    return out
+
+
 def normalize_guild(raw: Any) -> dict[str, Any]:
-    cfg = dict(DEFAULT_GUILD)
-    if isinstance(raw, dict):
-        for key in DEFAULT_GUILD:
-            if key in raw:
-                cfg[key] = raw[key]
-    for key in BOOL_KEYS:
-        cfg[key] = bool(cfg[key])
-    cfg["log_channel_id"] = _to_int(cfg.get("log_channel_id"))
-    if cfg.get("channels_mode") not in ("all", "selected"):
-        cfg["channels_mode"] = "all"
-    channels: list[int] = []
-    raw_channels = cfg.get("channels")
-    if isinstance(raw_channels, list):
-        for item in raw_channels:
-            cid = _to_int(item)
-            if cid is not None and cid not in channels:
-                channels.append(cid)
-    cfg["channels"] = channels
-    return cfg
+    src = raw if isinstance(raw, dict) else {}
+    raw_channels = src.get("channels")
+    has_new = ("default" in src) or isinstance(raw_channels, dict)
+    overrides: dict[str, dict[str, bool]] = {}
+    if has_new:
+        default_rules = normalize_rules(src.get("default"), DEFAULT_RULES)
+        if isinstance(raw_channels, dict):
+            for cid_raw, rules_raw in raw_channels.items():
+                cid = _to_int(cid_raw)
+                if cid is not None and isinstance(rules_raw, dict):
+                    overrides[str(cid)] = normalize_rules(rules_raw, default_rules)
+    else:
+        old_rules = normalize_rules(src, DEFAULT_RULES)
+        if src.get("channels_mode") == "selected":
+            default_rules = {key: False for key in RULE_KEYS}
+            if isinstance(raw_channels, list):
+                for item in raw_channels:
+                    cid = _to_int(item)
+                    if cid is not None:
+                        overrides[str(cid)] = dict(old_rules)
+        else:
+            default_rules = old_rules
+    return {
+        "default": default_rules,
+        "channels": overrides,
+        "log_channel_id": _to_int(src.get("log_channel_id")),
+    }
 
 
 def load_local_config() -> dict[str, dict[str, Any]]:
@@ -165,36 +187,38 @@ def attachment_kind(attachment: discord.Attachment) -> str:
     return "file"
 
 
-def moderation_reasons(message: discord.Message, cfg: dict[str, Any]) -> list[str]:
+def moderation_reasons(message: discord.Message, rules: dict[str, Any]) -> list[str]:
     reasons: list[str] = []
     kinds = {attachment_kind(a) for a in message.attachments}
-    if cfg.get("delete_images") and "image" in kinds:
+    if rules.get("delete_images") and "image" in kinds:
         reasons.append("фото")
-    if cfg.get("delete_videos") and "video" in kinds:
+    if rules.get("delete_videos") and "video" in kinds:
         reasons.append("видео")
-    if cfg.get("delete_gifs") and "gif" in kinds:
+    if rules.get("delete_gifs") and "gif" in kinds:
         reasons.append("гифка")
-    if cfg.get("delete_music") and "audio" in kinds:
+    if rules.get("delete_music") and "audio" in kinds:
         reasons.append("музыка")
-    if cfg.get("delete_files") and "file" in kinds:
+    if rules.get("delete_files") and "file" in kinds:
         reasons.append("файл")
-    if cfg.get("delete_stickers") and getattr(message, "stickers", None):
+    if rules.get("delete_stickers") and getattr(message, "stickers", None):
         reasons.append("стикер")
     content = message.content or ""
-    if cfg.get("delete_links") and content and LINK_RE.search(content):
+    if rules.get("delete_links") and content and LINK_RE.search(content):
         reasons.append("ссылка")
-    if cfg.get("delete_text") and content.strip():
+    if rules.get("delete_text") and content.strip():
         reasons.append("текст")
     return reasons
 
 
-def channel_is_monitored(channel: Any, cfg: dict[str, Any]) -> bool:
-    if cfg.get("channels_mode") != "selected":
-        return True
-    ids = set(cfg.get("channels") or [])
-    if isinstance(channel, discord.Thread):
-        return channel.parent_id in ids
-    return getattr(channel, "id", None) in ids
+def rules_for_channel(cfg: dict[str, Any], channel: Any) -> dict[str, bool]:
+    cid = channel.parent_id if isinstance(channel, discord.Thread) else getattr(channel, "id", None)
+    overrides = cfg.get("channels") or {}
+    if cid is not None:
+        own = overrides.get(str(cid))
+        if isinstance(own, dict):
+            return own
+    default = cfg.get("default")
+    return default if isinstance(default, dict) else DEFAULT_RULES
 
 
 class GitHubStore:
@@ -421,10 +445,8 @@ async def on_message(message: discord.Message) -> None:
         return
 
     cfg = guild_config(message.guild.id)
-    if not channel_is_monitored(message.channel, cfg):
-        return
-
-    reasons = moderation_reasons(message, cfg)
+    rules = rules_for_channel(cfg, message.channel)
+    reasons = moderation_reasons(message, rules)
     if not reasons:
         return
 
