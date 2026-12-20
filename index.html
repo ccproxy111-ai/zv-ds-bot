@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoMod — панель управления</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1d212b;
+    --border: #2a2f3a;
+    --text: #e8eaf0;
+    --muted: #8b93a3;
+    --accent: #5865f2;
+    --accent-hover: #4752c4;
+    --green: #3ba55d;
+    --red: #ed4245;
+    --orange: #e0a33a;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    min-height: 100vh;
+  }
+  a { color: #8ea1ff; }
+  code {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1px 6px;
+    font: 13px/1.4 ui-monospace, Consolas, monospace;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(15, 17, 21, 0.92);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    backdrop-filter: blur(8px);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .logo {
+    width: 38px; height: 38px; flex: none;
+    border-radius: 11px;
+    background: linear-gradient(135deg, #5865f2, #8e5bf2);
+    display: grid; place-items: center;
+    font-weight: 800; font-size: 19px; color: #fff;
+  }
+  .brand-title { font-weight: 700; font-size: 17px; line-height: 1.2; }
+  .brand-sub { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
+  .top-actions { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 13px;
+    max-width: 46vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 22px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+  }
+  .card + .card { margin-top: 16px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  .card-sub { color: var(--muted); margin: 0 0 14px; font-size: 14px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+
+  .btn {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 9px 16px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .12s, border-color .12s;
+  }
+  .btn:hover { background: #262b37; }
+  .btn:disabled { opacity: .6; cursor: default; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.ghost { background: transparent; }
+  .btn.ghost:hover { background: var(--panel-2); }
+  .btn.small { padding: 5px 11px; font-size: 13px; border-radius: 8px; }
+
+  .setup { max-width: 600px; margin: 18px auto 0; }
+  .field { margin-bottom: 14px; }
+  .field-label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  input[type=text], input[type=password], select {
+    width: 100%;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font: inherit;
+    outline: none;
+  }
+  input[type=text]:focus, input[type=password]:focus, select:focus { border-color: var(--accent); }
+  select { cursor: pointer; }
+  .form-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .error {
+    background: rgba(237, 66, 69, .12);
+    border: 1px solid rgba(237, 66, 69, .45);
+    color: #ffb3b5;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    font-size: 14px;
+    white-space: pre-wrap;
+  }
+  .help { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px; }
+  .help summary { cursor: pointer; font-weight: 600; }
+  .help ol { margin: 10px 0 6px; padding-left: 20px; }
+  .help li { margin-bottom: 6px; }
+
+  .app { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .sidebar { padding: 14px; position: sticky; top: 84px; }
+  .sidebar-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em;
+    margin: 2px 4px 10px;
+  }
+  .sidebar-head .btn { text-transform: none; letter-spacing: 0; }
+  #guildList { display: flex; flex-direction: column; gap: 4px; }
+  .guild-item {
+    display: flex; align-items: center; gap: 10px;
+    width: 100%;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 8px 10px;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .guild-item:hover { background: var(--panel-2); }
+  .guild-item.active { background: rgba(88, 101, 242, .18); border-color: rgba(88, 101, 242, .55); }
+  .avatar {
+    width: 32px; height: 32px; flex: none;
+    border-radius: 50%;
+    background: #2f3543;
+    display: grid; place-items: center;
+    font-weight: 700; font-size: 14px;
+    color: #cfd5e6;
+  }
+  .guild-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px; }
+  .empty { color: var(--muted); padding: 10px 6px; font-size: 14px; }
+
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .panel-head h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .save-status { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .save-status.saving, .save-status.pending { color: var(--orange); }
+  .save-status.saved { color: var(--green); }
+  .save-status.error { color: #ff8a8d; white-space: normal; text-align: right; }
+
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 11px 0;
+    border-top: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .card > .row:first-of-type { border-top: none; }
+  .row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .row-title { font-weight: 600; }
+  .row-sub { color: var(--muted); font-size: 13px; }
+  .switch {
+    appearance: none; -webkit-appearance: none;
+    width: 44px; height: 24px; flex: none;
+    border-radius: 12px;
+    background: #39404f;
+    position: relative;
+    cursor: pointer;
+    transition: background .15s;
+    margin: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; transition: transform .15s;
+  }
+  .switch:checked { background: var(--green); }
+  .switch:checked::after { transform: translateX(20px); }
+
+  .radio-group { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .radio-row {
+    display: flex; gap: 10px; align-items: flex-start;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    cursor: pointer;
+  }
+  .radio-row small { color: var(--muted); }
+  .radio-row input { margin-top: 4px; accent-color: var(--accent); }
+  #channelBox { margin-top: 14px; }
+  .ch-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .ch-count { color: var(--muted); font-size: 13px; margin-left: auto; }
+  .channel-list {
+    max-height: 300px; overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 6px;
+    background: var(--panel-2);
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px;
+  }
+  .check-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 8px; cursor: pointer; min-width: 0;
+  }
+  .check-row:hover { background: #262b37; }
+  .check-row input { accent-color: var(--accent); flex: none; }
+  .ch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch-cat { color: var(--muted); font-size: 12px; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90px; }
+  .warn {
+    margin-top: 10px;
+    background: rgba(224, 163, 58, .12);
+    border: 1px solid rgba(224, 163, 58, .45);
+    color: #f3cf8d;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-size: 13px;
+  }
+  .field .field-label { margin-top: 12px; }
+  .field .muted { margin-top: 6px; }
+
+  @media (max-width: 820px) {
+    main { padding: 14px; }
+    .app { grid-template-columns: 1fr; }
+    .sidebar { position: static; }
+    #guildList { flex-direction: row; overflow-x: auto; }
+    .guild-item { flex: none; width: auto; max-width: 200px; }
+    .guild-name { max-width: 130px; }
+    .panel-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">A</span>
+    <div>
+      <div class="brand-title">AutoMod</div>
+      <div class="brand-sub" id="botInfo">панель управления ботом</div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="connStatus" class="pill" hidden></span>
+    <button id="btnSetup" class="btn ghost" type="button" hidden>Подключение</button>
+  </div>
+</header>
+
+<main>
+  <section id="setupView" class="setup" hidden>
+    <div class="card">
+      <h1>Подключение к репозиторию</h1>
+      <p class="card-sub">Настройки бота хранятся в файле <code>settings.json</code> твоего репозитория на GitHub, а список серверов и каналов бот публикует в <code>state.json</code>. Токен хранится только в этом браузере и никуда не отправляется, кроме GitHub.</p>
+      <form id="connectForm" autocomplete="off">
+        <div class="field">
+          <label class="field-label" for="fRepo">Репозиторий (владелец/название)</label>
+          <input id="fRepo" type="text" placeholder="твой_ник/discord-automod-bot" spellcheck="false">
+        </div>
+        <div class="field">
+          <label class="field-label" for="fBranch">Ветка</label>
+          <input id="fBranch" type="text" value="main" spellcheck="false">
+        </div>
+        <div class="field">
+          <label class="field-label" for="fToken">GitHub-токен (fine-grained, право Contents: Read and write)</label>
+          <input id="fToken" type="password" placeholder="github_pat_…" spellcheck="false" autocomplete="off">
+        </div>
+        <div id="setupError" class="error" hidden></div>
+        <div class="form-actions">
+          <button id="btnConnect" class="btn primary" type="submit">Подключиться</button>
+          <button id="btnDisconnect" class="btn ghost" type="button" hidden>Отключить</button>
+        </div>
+      </form>
+      <details class="help">
+        <summary>Как получить токен</summary>
+        <ol>
+          <li>Открой <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a>.</li>
+          <li>Token name — любое, например <code>automod-panel</code>. Expiration — на твой выбор.</li>
+          <li>Repository access → <b>Only select repositories</b> → выбери репозиторий с ботом.</li>
+          <li>Repository permissions → <b>Contents</b> → <b>Read and write</b>.</li>
+          <li>Generate token, скопируй его (начинается с <code>github_pat_</code>) и вставь сюда.</li>
+        </ol>
+        <p class="muted small">Этот же токен укажи на хостинге бота в переменной окружения <code>GITHUB_TOKEN</code>, а в <code>GITHUB_REPO</code> — «владелец/репозиторий».</p>
+      </details>
+    </div>
+  </section>
+
+  <section id="appView" class="app" hidden>
+    <aside class="sidebar card">
+      <div class="sidebar-head">
+        <span>Серверы</span>
+        <button id="btnRefresh" class="btn small ghost" type="button" title="Обновить список серверов и каналов">Обновить</button>
+      </div>
+      <div id="guildList"></div>
+    </aside>
+    <div id="guildPanel"></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var DEFAULTS = {
+    delete_images: true,
+    delete_videos: true,
+    delete_links: true,
+    ignore_admins: true,
+    log_channel_id: null,
+    channels_mode: 'all',
+    channels: []
+  };
+  var LS_KEY = 'automod.conn.v1';
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  var conn = null;
+  var repoState = null;
+  var settings = {};
+  var settingsSha = null;
+  var selectedGuildId = null;
+  var dirty = false;
+  var saveTimer = null;
+  var saveChain = Promise.resolve();
+
+  var els = {
+    setupView: $('#setupView'),
+    appView: $('#appView'),
+    guildList: $('#guildList'),
+    panel: $('#guildPanel'),
+    botInfo: $('#botInfo'),
+    connStatus: $('#connStatus'),
+    btnSetup: $('#btnSetup'),
+    btnRefresh: $('#btnRefresh'),
+    form: $('#connectForm'),
+    fRepo: $('#fRepo'),
+    fBranch: $('#fBranch'),
+    fToken: $('#fToken'),
+    setupError: $('#setupError'),
+    btnConnect: $('#btnConnect'),
+    btnDisconnect: $('#btnDisconnect')
+  };
+
+  // ---------- GitHub ----------
+  function ghHeaders() {
+    return {
+      'Authorization': 'Bearer ' + conn.token,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    };
+  }
+
+  function b64ToUtf8(b64) {
+    var bin = atob(String(b64 || '').replace(/\s/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function utf8ToB64(text) {
+    var bytes = new TextEncoder().encode(text);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function getFile(path) {
+    return fetch('https://api.github.com/repos/' + conn.repo + '/contents/' + path + '?ref=' + encodeURIComponent(conn.branch), {
+      headers: ghHeaders()
+    }).then(function (res) {
+      if (res.status === 404) return { text: null, sha: null };
+      if (res.status === 401) throw new Error('GitHub не принял токен (401). Скопируй его целиком или создай новый.');
+      if (res.status === 403) throw new Error('Нет доступа (403). Проверь, что токен выдан на этот репозиторий и с правом Contents: Read and write.');
+      if (!res.ok) throw new Error('GitHub ответил ошибкой ' + res.status + '.');
+      return res.json().then(function (data) {
+        return { text: data.content ? b64ToUtf8(data.content) : '', sha: data.sha };
+      });
+    });
+  }
+
+  function putFile(path, text, message, sha) {
+    var body = { message: message, content: utf8ToB64(text), branch: conn.branch };
+    if (sha) body.sha = sha;
+    return fetch('https://api.github.com/repos/' + conn.repo + '/contents/' + path, {
+      method: 'PUT',
+      headers: Object.assign({}, ghHeaders(), { 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      if (res.status === 409) return { conflict: true, sha: null };
+      if (!res.ok) {
+        return res.text().then(function (t) {
+          var detail = '';
+          try { detail = JSON.parse(t).message || ''; } catch (e) { detail = ''; }
+          if (res.status === 401) throw new Error('Токен не принят (401).');
+          if (res.status === 403) throw new Error('Нет прав на запись (403) — нужен доступ Contents: Read and write.');
+          throw new Error('GitHub ответил ошибкой ' + res.status + (detail ? ': ' + detail : ''));
+        });
+      }
+      return res.json().then(function (data) {
+        return { conflict: false, sha: (data.content && data.content.sha) || null };
+      });
+    });
+  }
+
+  function parseJsonSafe(text, fallback) {
+    if (!text) return fallback;
+    try { return JSON.parse(text); } catch (e) { return fallback; }
+  }
+
+  function reloadAll() {
+    return getFile('state.json').then(function (sr) {
+      if (!sr.text) {
+        repoState = null;
+      } else {
+        try {
+          repoState = JSON.parse(sr.text);
+        } catch (e) {
+          throw new Error('Файл state.json в репозитории повреждён — удали его, бот создаст новый через минуту.');
+        }
+      }
+      return getFile('settings.json');
+    }).then(function (st) {
+      settingsSha = st.sha;
+      var parsed = parseJsonSafe(st.text, {});
+      settings = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+      var guilds = (repoState && Array.isArray(repoState.guilds)) ? repoState.guilds : [];
+      if (!guilds.some(function (g) { return g.id === selectedGuildId; })) {
+        selectedGuildId = guilds.length ? guilds[0].id : null;
+      }
+      renderApp();
+    });
+  }
+
+  function tryConnect(repo, branch, token) {
+    conn = { repo: repo, branch: branch || 'main', token: token };
+    return fetch('https://api.github.com/repos/' + conn.repo, { headers: ghHeaders() }).then(function (res) {
+      if (res.status === 401) throw new Error('GitHub не принял токен (401). Проверь, что скопировал его целиком.');
+      if (res.status === 404) throw new Error('Репозиторий не найден или у токена нет к нему доступа (404). Проверь «владелец/репозиторий» и права токена.');
+      if (!res.ok) throw new Error('GitHub ответил ошибкой ' + res.status + '.');
+      return reloadAll();
+    }).then(function () {
+      localStorage.setItem(LS_KEY, JSON.stringify(conn));
+    }).catch(function (err) {
+      conn = null;
+      throw err;
+    });
+  }
+
+  // ---------- rendering ----------
+  function fmtDate(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderApp() {
+    els.setupView.hidden = true;
+    els.appView.hidden = false;
+    els.btnSetup.hidden = false;
+    els.connStatus.hidden = false;
+    els.connStatus.textContent = conn.repo;
+    var bot = repoState && repoState.bot;
+    if (bot && bot.tag) {
+      els.botInfo.textContent = 'Бот ' + bot.tag + (repoState.updated_at ? ' · список обновлён ' + fmtDate(repoState.updated_at) : '');
+    } else {
+      els.botInfo.textContent = 'панель управления ботом';
+    }
+    renderGuildList();
+    renderGuildPanel();
+  }
+
+  function renderGuildList() {
+    var guilds = (repoState && Array.isArray(repoState.guilds)) ? repoState.guilds : [];
+    if (!guilds.length) {
+      els.guildList.innerHTML = '<div class="empty">Серверов пока нет</div>';
+      return;
+    }
+    els.guildList.innerHTML = guilds.map(function (g) {
+      var letter = String(g.name || '?').trim().charAt(0).toUpperCase() || '?';
+      return '<button class="guild-item' + (g.id === selectedGuildId ? ' active' : '') + '" type="button" data-guild="' + esc(g.id) + '">' +
+        '<span class="avatar">' + esc(letter) + '</span>' +
+        '<span class="guild-name">' + esc(g.name) + '</span>' +
+        '</button>';
+    }).join('');
+  }
+
+  function cfgForUi(gid) {
+    var raw = settings[gid];
+    var cfg = Object.assign({}, DEFAULTS);
+    if (raw && typeof raw === 'object') {
+      Object.keys(DEFAULTS).forEach(function (k) { if (k in raw) cfg[k] = raw[k]; });
+    }
+    cfg.delete_images = !!cfg.delete_images;
+    cfg.delete_videos = !!cfg.delete_videos;
+    cfg.delete_links = !!cfg.delete_links;
+    cfg.ignore_admins = !!cfg.ignore_admins;
+    cfg.channels_mode = cfg.channels_mode === 'selected' ? 'selected' : 'all';
+    cfg.channels = Array.isArray(cfg.channels) ? cfg.channels.map(String) : [];
+    cfg.log_channel_id = cfg.log_channel_id != null ? String(cfg.log_channel_id) : null;
+    return cfg;
+  }
+
+  function toggleRow(key, title, sub, checked) {
+    return '<label class="row">' +
+      '<span class="row-text"><span class="row-title">' + esc(title) + '</span><span class="row-sub">' + esc(sub) + '</span></span>' +
+      '<input type="checkbox" class="switch" data-key="' + key + '"' + (checked ? ' checked' : '') + '>' +
+      '</label>';
+  }
+
+  function renderGuildPanel() {
+    if (!repoState) {
+      els.panel.innerHTML = '<section class="card">' +
+        '<h2>Список серверов ещё не готов</h2>' +
+        '<p class="card-sub">Файла <code>state.json</code> в репозитории пока нет. Запусти бота с переменными окружения <code>GITHUB_TOKEN</code> и <code>GITHUB_REPO</code> — через минуту здесь появится список серверов и каналов.</p>' +
+        '<button class="btn" type="button" data-act="reload">Обновить</button>' +
+        '</section>';
+      return;
+    }
+    var guilds = Array.isArray(repoState.guilds) ? repoState.guilds : [];
+    var guild = guilds.filter(function (g) { return g.id === selectedGuildId; })[0];
+    if (!guild) {
+      els.panel.innerHTML = '<section class="card">' +
+        '<h2>Бот пока не на одном сервере</h2>' +
+        '<p class="card-sub">Пригласи бота на сервер, подожди минуту и нажми «Обновить».</p>' +
+        '<button class="btn" type="button" data-act="reload">Обновить</button>' +
+        '</section>';
+      return;
+    }
+
+    var cfg = cfgForUi(guild.id);
+    var channelSet = {};
+    cfg.channels.forEach(function (id) { channelSet[String(id)] = true; });
+    var channels = Array.isArray(guild.channels) ? guild.channels : [];
+
+    var channelRows = channels.length ? channels.map(function (c) {
+      return '<label class="check-row">' +
+        '<input type="checkbox" data-channel="' + esc(c.id) + '"' + (channelSet[String(c.id)] ? ' checked' : '') + '>' +
+        '<span class="ch-name"># ' + esc(c.name) + '</span>' +
+        (c.category ? '<span class="ch-cat">' + esc(c.category) + '</span>' : '') +
+        '</label>';
+    }).join('') : '<div class="muted small" style="padding:8px">На сервере нет текстовых каналов, доступных боту.</div>';
+
+    var logOptions = '<option value="">— не вести логи —</option>' + channels.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (cfg.log_channel_id === String(c.id) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
+    }).join('');
+
+    els.panel.innerHTML =
+      '<div class="panel-head"><h1>' + esc(guild.name) + '</h1><div class="save-status" id="saveStatus"></div></div>' +
+
+      '<section class="card">' +
+        '<h2>Что удалять</h2>' +
+        '<p class="card-sub">Бот удаляет сообщение, если в нём есть что-то из включённого.</p>' +
+        toggleRow('delete_images', 'Фото', 'Картинки и GIF во вложениях', cfg.delete_images) +
+        toggleRow('delete_videos', 'Видео', 'Видеофайлы во вложениях', cfg.delete_videos) +
+        toggleRow('delete_links', 'Ссылки', 'http://, https://, www., приглашения discord.gg', cfg.delete_links) +
+      '</section>' +
+
+      '<section class="card">' +
+        '<h2>Каналы</h2>' +
+        '<p class="card-sub">Где бот следит за порядком.</p>' +
+        '<div class="radio-group">' +
+          '<label class="radio-row"><input type="radio" name="chmode" value="all"' + (cfg.channels_mode === 'all' ? ' checked' : '') + '>' +
+            '<span><b>Во всех текстовых каналах</b><br><small>Бот следит за порядком везде на сервере</small></span></label>' +
+          '<label class="radio-row"><input type="radio" name="chmode" value="selected"' + (cfg.channels_mode === 'selected' ? ' checked' : '') + '>' +
+            '<span><b>Только в выбранных каналах</b><br><small>Отметь ниже каналы, в которых нужно удалять сообщения</small></span></label>' +
+        '</div>' +
+        '<div id="channelBox"' + (cfg.channels_mode === 'selected' ? '' : ' hidden') + '>' +
+          '<div class="ch-actions">' +
+            '<button type="button" class="btn small" data-act="all-ch">Выбрать все</button>' +
+            '<button type="button" class="btn small ghost" data-act="none-ch">Снять все</button>' +
+            '<span class="ch-count" id="chCount"></span>' +
+          '</div>' +
+          '<div class="channel-list">' + channelRows + '</div>' +
+          '<div class="warn" id="chWarn" hidden>Ни один канал не выбран — бот ничего не будет удалять.</div>' +
+        '</div>' +
+      '</section>' +
+
+      '<section class="card">' +
+        '<h2>Дополнительно</h2>' +
+        toggleRow('ignore_admins', 'Не трогать админов и модераторов', 'Сообщения тех, у кого есть «Администратор» или «Управление сообщениями», не удаляются', cfg.ignore_admins) +
+        '<div class="field">' +
+          '<label class="field-label" for="logChannel">Канал для логов</label>' +
+          '<select id="logChannel">' + logOptions + '</select>' +
+          '<div class="muted small">Сюда бот пишет, кто что нарушил и когда.</div>' +
+        '</div>' +
+      '</section>';
+
+    updateChannelUi();
+  }
+
+  function updateChannelUi() {
+    var box = $('#channelBox', els.panel);
+    if (!box) return;
+    var modeEl = $('input[name=chmode]:checked', els.panel);
+    var mode = modeEl ? modeEl.value : 'all';
+    box.hidden = mode !== 'selected';
+    var boxes = $$('input[data-channel]', els.panel);
+    var checked = boxes.filter(function (b) { return b.checked; }).length;
+    var cnt = $('#chCount', els.panel);
+    if (cnt) cnt.textContent = 'выбрано ' + checked + ' из ' + boxes.length;
+    var warn = $('#chWarn', els.panel);
+    if (warn) warn.hidden = !(mode === 'selected' && checked === 0);
+  }
+
+  function readForm() {
+    var cfg = cfgForUi(selectedGuildId);
+    $$('input[data-key]', els.panel).forEach(function (el) { cfg[el.dataset.key] = el.checked; });
+    var modeEl = $('input[name=chmode]:checked', els.panel);
+    if (modeEl) cfg.channels_mode = modeEl.value;
+    cfg.channels = $$('input[data-channel]:checked', els.panel).map(function (el) { return String(el.dataset.channel); });
+    var logSel = $('#logChannel', els.panel);
+    cfg.log_channel_id = (logSel && logSel.value) ? String(logSel.value) : null;
+    return {
+      delete_images: !!cfg.delete_images,
+      delete_videos: !!cfg.delete_videos,
+      delete_links: !!cfg.delete_links,
+      ignore_admins: !!cfg.ignore_admins,
+      log_channel_id: cfg.log_channel_id,
+      channels_mode: cfg.channels_mode === 'selected' ? 'selected' : 'all',
+      channels: cfg.channels
+    };
+  }
+
+  // ---------- saving ----------
+  function setSaveStatus(state, text) {
+    var el = $('#saveStatus', els.panel);
+    if (!el) return;
+    el.className = 'save-status' + (state ? ' ' + state : '');
+    el.textContent = text || '';
+  }
+
+  function scheduleSave() {
+    dirty = true;
+    setSaveStatus('pending', 'Есть несохранённые изменения…');
+    clearTimeout(saveTimer);
+    var gid = selectedGuildId;
+    saveTimer = setTimeout(function () { enqueueSave(gid); }, 600);
+  }
+
+  function enqueueSave(gid) {
+    saveChain = saveChain.then(function () { return doSave(gid); }).catch(function () {});
+    return saveChain;
+  }
+
+  function flushSave() {
+    clearTimeout(saveTimer);
+    if (dirty && selectedGuildId) {
+      dirty = false;
+      return enqueueSave(selectedGuildId);
+    }
+    return saveChain;
+  }
+
+  function doSave(gid) {
+    if (!conn || !gid) return Promise.resolve();
+    if (gid === selectedGuildId && $('.panel-head', els.panel)) {
+      settings[gid] = readForm();
+      setSaveStatus('saving', 'Сохранение…');
+    }
+    var text = JSON.stringify(settings, null, 2) + '\n';
+    return putFile('settings.json', text, 'Обновление настроек бота', settingsSha).then(function (res) {
+      if (!res.conflict) return res;
+      return getFile('settings.json').then(function (fresh) {
+        settingsSha = fresh.sha;
+        var remote = parseJsonSafe(fresh.text, {});
+        if (!remote || typeof remote !== 'object' || Array.isArray(remote)) remote = {};
+        var mine = settings[gid];
+        settings = Object.assign({}, remote);
+        if (mine) settings[gid] = mine;
+        return putFile('settings.json', JSON.stringify(settings, null, 2) + '\n', 'Обновление настроек бота', settingsSha).then(function (res2) {
+          if (res2.conflict) throw new Error('файл настроек одновременно изменён, попробуй сохранить ещё раз');
+          return res2;
+        });
+      });
+    }).then(function (res) {
+      if (res.sha) settingsSha = res.sha;
+      if (gid === selectedGuildId) {
+        dirty = false;
+        setSaveStatus('saved', 'Сохранено');
+        setTimeout(function () {
+          var el = $('#saveStatus', els.panel);
+          if (el && el.textContent === 'Сохранено') setSaveStatus('', '');
+        }, 2500);
+      }
+    }).catch(function (err) {
+      dirty = true;
+      if (gid === selectedGuildId) setSaveStatus('error', 'Не сохранено: ' + (err && err.message ? err.message : err));
+    });
+  }
+
+  // ---------- events ----------
+  els.panel.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.matches && t.matches('input[name=chmode]')) updateChannelUi();
+    if (t.matches && t.matches('input[data-key], input[data-channel], input[name=chmode], #logChannel')) {
+      updateChannelUi();
+      scheduleSave();
+    }
+  });
+
+  els.panel.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('[data-act]') : null;
+    if (!btn) return;
+    var act = btn.dataset.act;
+    if (act === 'all-ch' || act === 'none-ch') {
+      $$('input[data-channel]', els.panel).forEach(function (b) { b.checked = act === 'all-ch'; });
+      updateChannelUi();
+      scheduleSave();
+    } else if (act === 'reload') {
+      flushSave().then(reloadAll).catch(showReloadError);
+    }
+  });
+
+  function showReloadError(err) {
+    alert('Не удалось обновить: ' + (err && err.message ? err.message : err));
+  }
+
+  els.guildList.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('[data-guild]') : null;
+    if (!btn) return;
+    var id = btn.dataset.guild;
+    if (id === selectedGuildId) return;
+    flushSave().then(function () {
+      selectedGuildId = id;
+      renderGuildList();
+      renderGuildPanel();
+    });
+  });
+
+  els.btnRefresh.addEventListener('click', function () {
+    flushSave().then(reloadAll).catch(showReloadError);
+  });
+
+  function showSetup(prefill) {
+    prefill = prefill || {};
+    els.setupView.hidden = false;
+    els.appView.hidden = true;
+    els.connStatus.hidden = true;
+    els.btnSetup.hidden = true;
+    els.fRepo.value = prefill.repo || guessRepo() || '';
+    els.fBranch.value = prefill.branch || 'main';
+    els.fToken.value = prefill.token || '';
+    els.setupError.hidden = true;
+    els.btnDisconnect.hidden = !conn;
+    els.botInfo.textContent = 'панель управления ботом';
+  }
+
+  function showErr(message) {
+    els.setupError.textContent = message;
+    els.setupError.hidden = false;
+  }
+
+  function guessRepo() {
+    var host = location.hostname;
+    if (host.slice(-10) === '.github.io') {
+      var owner = host.slice(0, -10);
+      var repo = location.pathname.split('/').filter(Boolean)[0];
+      if (owner && repo) return owner + '/' + repo;
+    }
+    return '';
+  }
+
+  els.btnSetup.addEventListener('click', function () {
+    showSetup(conn ? { repo: conn.repo, branch: conn.branch, token: conn.token } : {});
+  });
+
+  els.btnDisconnect.addEventListener('click', function () {
+    localStorage.removeItem(LS_KEY);
+    conn = null;
+    repoState = null;
+    settings = {};
+    settingsSha = null;
+    selectedGuildId = null;
+    dirty = false;
+    showSetup({ repo: guessRepo() });
+  });
+
+  els.form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var repo = els.fRepo.value.trim()
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/\/+$/, '');
+    var branch = els.fBranch.value.trim() || 'main';
+    var token = els.fToken.value.trim();
+    els.setupError.hidden = true;
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+      showErr('Укажи репозиторий в виде «владелец/название», например ivan/discord-automod-bot.');
+      return;
+    }
+    if (!token) {
+      showErr('Вставь GitHub-токен.');
+      return;
+    }
+    els.btnConnect.disabled = true;
+    els.btnConnect.textContent = 'Подключение…';
+    selectedGuildId = null;
+    tryConnect(repo, branch, token).then(function () {
+      els.fToken.value = '';
+    }).catch(function (err) {
+      showErr(err && err.message ? err.message : String(err));
+    }).then(function () {
+      els.btnConnect.disabled = false;
+      els.btnConnect.textContent = 'Подключиться';
+    });
+  });
+
+  // ---------- init ----------
+  var saved = null;
+  try { saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) { saved = null; }
+  if (!saved || !saved.repo || !saved.token) {
+    showSetup({});
+  } else {
+    tryConnect(saved.repo, saved.branch || 'main', saved.token).catch(function (err) {
+      conn = null;
+      showSetup({ repo: saved.repo, branch: saved.branch || 'main' });
+      showErr('Не удалось подключиться автоматически: ' + (err && err.message ? err.message : err));
+    });
+  }
+})();
+</script>
+</body>
+</html>
