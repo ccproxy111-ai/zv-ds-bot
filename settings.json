@@ -25,8 +25,8 @@
         "delete_images": false,
         "delete_videos": false,
         "delete_gifs": true,
-        "delete_music": false,
-        "delete_files": false,
+        "delete_music": true,
+        "delete_files": true,
         "delete_stickers": false,
         "delete_links": false,
         "delete_text": false
