@@ -256,7 +256,7 @@ class AutoModBot(commands.Bot):
     def __init__(self) -> None:
         intents = discord.Intents.default()
         intents.message_content = True
-        super().__init__(command_prefix="!", intents=intents)
+        super().__init__(command_prefix="!", intents=intents, help_command=None)
         self.session: aiohttp.ClientSession | None = None
         self.store: GitHubStore | None = None
         self.last_settings_sha: str | None = None
@@ -415,6 +415,11 @@ async def on_message(message: discord.Message) -> None:
     if message.guild is None or message.author.bot:
         return
 
+    ctx = await bot.get_context(message)
+    if ctx.valid:
+        await bot.invoke(ctx)
+        return
+
     cfg = guild_config(message.guild.id)
     if not channel_is_monitored(message.channel, cfg):
         return
@@ -442,9 +447,14 @@ async def on_message(message: discord.Message) -> None:
     await log_deletion(message, reasons, deleted)
 
 
-@bot.tree.command(name="hi", description="Поздороваться")
-async def hi(interaction: discord.Interaction) -> None:
-    await interaction.response.send_message(HI_MESSAGE)
+@bot.hybrid_command(name="hi", description="Поздороваться")
+async def hi(ctx: commands.Context) -> None:
+    await ctx.send(HI_MESSAGE)
+
+
+@bot.event
+async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
+    log.error("Ошибка в команде %s: %s", getattr(ctx, "command", None), error)
 
 
 @bot.tree.error
