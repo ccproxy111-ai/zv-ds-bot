@@ -30,6 +30,16 @@
         "delete_stickers": true,
         "delete_links": true,
         "delete_text": true
+      },
+      "1476687642249662494": {
+        "delete_images": false,
+        "delete_videos": false,
+        "delete_gifs": false,
+        "delete_music": false,
+        "delete_files": false,
+        "delete_stickers": false,
+        "delete_links": false,
+        "delete_text": false
       }
     },
     "log_channel_id": "1541943342642892920"
