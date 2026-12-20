@@ -27,7 +27,7 @@
         "delete_gifs": true,
         "delete_music": false,
         "delete_files": true,
-        "delete_stickers": false,
+        "delete_stickers": true,
         "delete_links": false,
         "delete_text": false
       }
