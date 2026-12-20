@@ -178,15 +178,48 @@
   .save-status.error { color: #ff8a8d; white-space: normal; text-align: right; }
 
   .row {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: 11px 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 10px 0;
     border-top: 1px solid var(--border);
     cursor: pointer;
   }
-  .card > .row:first-of-type { border-top: none; }
-  .row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .row:first-of-type { border-top: none; }
+  .row-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .row-labels { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .row-title { font-weight: 600; }
   .row-sub { color: var(--muted); font-size: 13px; }
+  .ico {
+    width: 38px; height: 38px; flex: none;
+    border-radius: 11px;
+    display: grid; place-items: center;
+    font-size: 19px; line-height: 1;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+  }
+  .tint-blue { background: rgba(88, 101, 242, .20); }
+  .tint-purple { background: rgba(142, 91, 242, .20); }
+  .tint-pink { background: rgba(235, 69, 158, .20); }
+  .tint-green { background: rgba(59, 165, 93, .20); }
+  .tint-orange { background: rgba(240, 148, 75, .20); }
+  .tint-yellow { background: rgba(230, 195, 74, .20); }
+  .tint-cyan { background: rgba(59, 183, 201, .20); }
+  .tint-red { background: rgba(237, 66, 69, .20); }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .card-head h2 { margin: 0; }
+  .card-head .ch-actions { margin: 0; flex-wrap: wrap; }
+  .hint-bar {
+    background: rgba(88, 101, 242, .12);
+    border: 1px solid rgba(88, 101, 242, .35);
+    color: #b9c2ff;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-size: 13px;
+    margin-bottom: 14px;
+    line-height: 1.45;
+  }
   .switch {
     appearance: none; -webkit-appearance: none;
     width: 44px; height: 24px; flex: none;
@@ -261,7 +294,7 @@
 <body>
 <header class="topbar">
   <div class="brand">
-    <span class="logo">A</span>
+    <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg></span>
     <div>
       <div class="brand-title">AutoMod</div>
       <div class="brand-sub" id="botInfo">панель управления ботом</div>
@@ -276,7 +309,7 @@
 <main>
   <section id="setupView" class="setup" hidden>
     <div class="card">
-      <h1>Подключение к репозиторию</h1>
+      <h1>🔌 Подключение к репозиторию</h1>
       <p class="card-sub">Настройки бота хранятся в файле <code>settings.json</code> твоего репозитория на GitHub, а список серверов и каналов бот публикует в <code>state.json</code>. Токен хранится только в этом браузере и никуда не отправляется, кроме GitHub.</p>
       <form id="connectForm" autocomplete="off">
         <div class="field">
@@ -314,7 +347,7 @@
   <section id="appView" class="app" hidden>
     <aside class="sidebar card">
       <div class="sidebar-head">
-        <span>Серверы</span>
+        <span>🌐 Серверы</span>
         <button id="btnRefresh" class="btn small ghost" type="button" title="Обновить список серверов и каналов">Обновить</button>
       </div>
       <div id="guildList"></div>
@@ -330,12 +363,27 @@
   var DEFAULTS = {
     delete_images: true,
     delete_videos: true,
+    delete_gifs: true,
+    delete_music: false,
+    delete_files: false,
+    delete_stickers: false,
     delete_links: true,
-    ignore_admins: true,
+    delete_text: false,
     log_channel_id: null,
     channels_mode: 'all',
     channels: []
   };
+  var BOOL_KEYS = ['delete_images', 'delete_videos', 'delete_gifs', 'delete_music', 'delete_files', 'delete_stickers', 'delete_links', 'delete_text'];
+  var RULE_ROWS = [
+    { key: 'delete_images', icon: '🖼️', tint: 'tint-blue', title: 'Фото', sub: 'Картинки: png, jpg, webp, bmp, heic…' },
+    { key: 'delete_videos', icon: '🎬', tint: 'tint-purple', title: 'Видео', sub: 'Видеофайлы: mp4, mov, webm, mkv…' },
+    { key: 'delete_gifs', icon: '🎞️', tint: 'tint-pink', title: 'Гифки', sub: 'Анимированные GIF-файлы' },
+    { key: 'delete_music', icon: '🎵', tint: 'tint-green', title: 'Музыка', sub: 'Аудиофайлы: mp3, wav, ogg, flac…' },
+    { key: 'delete_files', icon: '📎', tint: 'tint-orange', title: 'Файлы', sub: 'Любые другие вложения: pdf, zip, docx, exe…' },
+    { key: 'delete_stickers', icon: '🧸', tint: 'tint-yellow', title: 'Стикеры', sub: 'Стикеры Discord' },
+    { key: 'delete_links', icon: '🔗', tint: 'tint-cyan', title: 'Ссылки', sub: 'http://, https://, www., приглашения discord.gg' },
+    { key: 'delete_text', icon: '💬', tint: 'tint-red', title: 'Любой текст', sub: 'Удалять все сообщения, в которых есть текст' }
+  ];
   var LS_KEY = 'automod.conn.v1';
 
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -522,21 +570,28 @@
     if (raw && typeof raw === 'object') {
       Object.keys(DEFAULTS).forEach(function (k) { if (k in raw) cfg[k] = raw[k]; });
     }
-    cfg.delete_images = !!cfg.delete_images;
-    cfg.delete_videos = !!cfg.delete_videos;
-    cfg.delete_links = !!cfg.delete_links;
-    cfg.ignore_admins = !!cfg.ignore_admins;
+    BOOL_KEYS.forEach(function (k) { cfg[k] = !!cfg[k]; });
     cfg.channels_mode = cfg.channels_mode === 'selected' ? 'selected' : 'all';
     cfg.channels = Array.isArray(cfg.channels) ? cfg.channels.map(String) : [];
     cfg.log_channel_id = cfg.log_channel_id != null ? String(cfg.log_channel_id) : null;
     return cfg;
   }
 
-  function toggleRow(key, title, sub, checked) {
+  function toggleRow(key, icon, tint, title, sub, checked, isRule) {
     return '<label class="row">' +
-      '<span class="row-text"><span class="row-title">' + esc(title) + '</span><span class="row-sub">' + esc(sub) + '</span></span>' +
-      '<input type="checkbox" class="switch" data-key="' + key + '"' + (checked ? ' checked' : '') + '>' +
+      '<span class="row-main">' +
+        '<span class="ico ' + tint + '">' + icon + '</span>' +
+        '<span class="row-labels"><span class="row-title">' + esc(title) + '</span><span class="row-sub">' + esc(sub) + '</span></span>' +
+      '</span>' +
+      '<input type="checkbox" class="switch" data-key="' + key + '"' + (isRule ? ' data-rule="1"' : '') + (checked ? ' checked' : '') + '>' +
       '</label>';
+  }
+
+  function updateRulesUi() {
+    var warn = $('#textWarn', els.panel);
+    if (!warn) return;
+    var box = $('input[data-key="delete_text"]', els.panel);
+    warn.hidden = !(box && box.checked);
   }
 
   function renderGuildPanel() {
@@ -576,25 +631,34 @@
       return '<option value="' + esc(c.id) + '"' + (cfg.log_channel_id === String(c.id) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
     }).join('');
 
+    var rulesHtml = RULE_ROWS.map(function (r) {
+      return toggleRow(r.key, r.icon, r.tint, r.title, r.sub, cfg[r.key], true);
+    }).join('');
+
     els.panel.innerHTML =
       '<div class="panel-head"><h1>' + esc(guild.name) + '</h1><div class="save-status" id="saveStatus"></div></div>' +
+      '<div class="hint-bar">✨ Переключай правила и каналы — изменения сохраняются сами и применяются ботом в течение 20 секунд. Правила действуют для всех участников, включая администраторов.</div>' +
 
       '<section class="card">' +
-        '<h2>Что удалять</h2>' +
+        '<div class="card-head"><h2>🧹 Что удалять</h2>' +
+          '<div class="ch-actions">' +
+            '<button type="button" class="btn small" data-act="rules-all">Включить всё</button>' +
+            '<button type="button" class="btn small ghost" data-act="rules-none">Выключить всё</button>' +
+          '</div>' +
+        '</div>' +
         '<p class="card-sub">Бот удаляет сообщение, если в нём есть что-то из включённого.</p>' +
-        toggleRow('delete_images', 'Фото', 'Картинки и GIF во вложениях', cfg.delete_images) +
-        toggleRow('delete_videos', 'Видео', 'Видеофайлы во вложениях', cfg.delete_videos) +
-        toggleRow('delete_links', 'Ссылки', 'http://, https://, www., приглашения discord.gg', cfg.delete_links) +
+        rulesHtml +
+        '<div class="warn" id="textWarn" hidden>⚠️ Включён пункт «Любой текст» — бот будет удалять любое сообщение, в котором есть текст.</div>' +
       '</section>' +
 
       '<section class="card">' +
-        '<h2>Каналы</h2>' +
+        '<h2>📺 Каналы</h2>' +
         '<p class="card-sub">Где бот следит за порядком.</p>' +
         '<div class="radio-group">' +
           '<label class="radio-row"><input type="radio" name="chmode" value="all"' + (cfg.channels_mode === 'all' ? ' checked' : '') + '>' +
-            '<span><b>Во всех текстовых каналах</b><br><small>Бот следит за порядком везде на сервере</small></span></label>' +
+            '<span><b>🌍 Во всех текстовых каналах</b><br><small>Бот следит за порядком везде на сервере</small></span></label>' +
           '<label class="radio-row"><input type="radio" name="chmode" value="selected"' + (cfg.channels_mode === 'selected' ? ' checked' : '') + '>' +
-            '<span><b>Только в выбранных каналах</b><br><small>Отметь ниже каналы, в которых нужно удалять сообщения</small></span></label>' +
+            '<span><b>🎯 Только в выбранных каналах</b><br><small>Отметь ниже каналы, в которых нужно удалять сообщения</small></span></label>' +
         '</div>' +
         '<div id="channelBox"' + (cfg.channels_mode === 'selected' ? '' : ' hidden') + '>' +
           '<div class="ch-actions">' +
@@ -608,16 +672,16 @@
       '</section>' +
 
       '<section class="card">' +
-        '<h2>Дополнительно</h2>' +
-        toggleRow('ignore_admins', 'Не трогать админов и модераторов', 'Сообщения тех, у кого есть «Администратор» или «Управление сообщениями», не удаляются', cfg.ignore_admins) +
+        '<h2>⚙️ Дополнительно</h2>' +
         '<div class="field">' +
-          '<label class="field-label" for="logChannel">Канал для логов</label>' +
+          '<label class="field-label" for="logChannel">📝 Канал для логов</label>' +
           '<select id="logChannel">' + logOptions + '</select>' +
-          '<div class="muted small">Сюда бот пишет, кто что нарушил и когда.</div>' +
+          '<div class="muted small">Сюда бот пишет, кто что нарушил и когда. Не нужны логи — оставь «не вести логи».</div>' +
         '</div>' +
       '</section>';
 
     updateChannelUi();
+    updateRulesUi();
   }
 
   function updateChannelUi() {
@@ -642,15 +706,13 @@
     cfg.channels = $$('input[data-channel]:checked', els.panel).map(function (el) { return String(el.dataset.channel); });
     var logSel = $('#logChannel', els.panel);
     cfg.log_channel_id = (logSel && logSel.value) ? String(logSel.value) : null;
-    return {
-      delete_images: !!cfg.delete_images,
-      delete_videos: !!cfg.delete_videos,
-      delete_links: !!cfg.delete_links,
-      ignore_admins: !!cfg.ignore_admins,
+    var out = {
       log_channel_id: cfg.log_channel_id,
       channels_mode: cfg.channels_mode === 'selected' ? 'selected' : 'all',
       channels: cfg.channels
     };
+    BOOL_KEYS.forEach(function (k) { out[k] = !!cfg[k]; });
+    return out;
   }
 
   // ---------- saving ----------
@@ -723,9 +785,9 @@
   // ---------- events ----------
   els.panel.addEventListener('change', function (e) {
     var t = e.target;
-    if (t.matches && t.matches('input[name=chmode]')) updateChannelUi();
     if (t.matches && t.matches('input[data-key], input[data-channel], input[name=chmode], #logChannel')) {
       updateChannelUi();
+      updateRulesUi();
       scheduleSave();
     }
   });
@@ -737,6 +799,10 @@
     if (act === 'all-ch' || act === 'none-ch') {
       $$('input[data-channel]', els.panel).forEach(function (b) { b.checked = act === 'all-ch'; });
       updateChannelUi();
+      scheduleSave();
+    } else if (act === 'rules-all' || act === 'rules-none') {
+      $$('input[data-rule]', els.panel).forEach(function (b) { b.checked = act === 'rules-all'; });
+      updateRulesUi();
       scheduleSave();
     } else if (act === 'reload') {
       flushSave().then(reloadAll).catch(showReloadError);

@@ -28,19 +28,23 @@ GITHUB_REPO = os.getenv("GITHUB_REPO", "").strip().strip("/")
 GITHUB_BRANCH = os.getenv("GITHUB_BRANCH", "main").strip() or "main"
 SETTINGS_PATH = os.getenv("SETTINGS_PATH", "settings.json").strip() or "settings.json"
 STATE_PATH = os.getenv("STATE_PATH", "state.json").strip() or "state.json"
-PANEL_URL = os.getenv("PANEL_URL", "").strip()
 REMOTE = bool(GITHUB_TOKEN and "/" in GITHUB_REPO)
 
 CONFIG_SYNC_SECONDS = 20
 STATE_PUBLISH_SECONDS = 60
 
 IMAGE_EXTS = {
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp",
     ".tiff", ".tif", ".heic", ".heif", ".avif",
 }
+GIF_EXTS = {".gif"}
 VIDEO_EXTS = {
     ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v",
     ".flv", ".wmv", ".mpeg", ".mpg", ".3gp",
+}
+AUDIO_EXTS = {
+    ".mp3", ".wav", ".ogg", ".oga", ".opus", ".flac",
+    ".m4a", ".aac", ".wma", ".aiff", ".aif", ".mid", ".midi", ".amr",
 }
 
 LINK_RE = re.compile(
@@ -53,21 +57,23 @@ LINK_RE = re.compile(
 DEFAULT_GUILD: dict[str, Any] = {
     "delete_images": True,
     "delete_videos": True,
+    "delete_gifs": True,
+    "delete_music": False,
+    "delete_files": False,
+    "delete_stickers": False,
     "delete_links": True,
-    "ignore_admins": True,
+    "delete_text": False,
     "log_channel_id": None,
     "channels_mode": "all",
     "channels": [],
 }
 
-TOGGLES = [
-    ("delete_images", "Фото"),
-    ("delete_videos", "Видео"),
-    ("delete_links", "Ссылки"),
-    ("ignore_admins", "Не трогать админов"),
-]
+BOOL_KEYS = (
+    "delete_images", "delete_videos", "delete_gifs", "delete_music",
+    "delete_files", "delete_stickers", "delete_links", "delete_text",
+)
 
-BOOL_KEYS = ("delete_images", "delete_videos", "delete_links", "ignore_admins")
+HI_MESSAGE = "Привет петушара 🐓"
 
 
 def _to_int(value: Any) -> int | None:
@@ -145,14 +151,18 @@ def _replace_config(data: Any) -> None:
                 CONFIG[str(gid)] = normalize_guild(raw)
 
 
-def attachment_kind(attachment: discord.Attachment) -> str | None:
+def attachment_kind(attachment: discord.Attachment) -> str:
     ctype = (attachment.content_type or "").lower()
     ext = Path(attachment.filename).suffix.lower()
+    if ctype == "image/gif" or ext in GIF_EXTS:
+        return "gif"
     if ctype.startswith("image/") or ext in IMAGE_EXTS:
         return "image"
     if ctype.startswith("video/") or ext in VIDEO_EXTS:
         return "video"
-    return None
+    if ctype.startswith("audio/") or ext in AUDIO_EXTS:
+        return "audio"
+    return "file"
 
 
 def moderation_reasons(message: discord.Message, cfg: dict[str, Any]) -> list[str]:
@@ -162,8 +172,19 @@ def moderation_reasons(message: discord.Message, cfg: dict[str, Any]) -> list[st
         reasons.append("фото")
     if cfg.get("delete_videos") and "video" in kinds:
         reasons.append("видео")
-    if cfg.get("delete_links") and message.content and LINK_RE.search(message.content):
+    if cfg.get("delete_gifs") and "gif" in kinds:
+        reasons.append("гифка")
+    if cfg.get("delete_music") and "audio" in kinds:
+        reasons.append("музыка")
+    if cfg.get("delete_files") and "file" in kinds:
+        reasons.append("файл")
+    if cfg.get("delete_stickers") and getattr(message, "stickers", None):
+        reasons.append("стикер")
+    content = message.content or ""
+    if cfg.get("delete_links") and content and LINK_RE.search(content):
         reasons.append("ссылка")
+    if cfg.get("delete_text") and content.strip():
+        reasons.append("текст")
     return reasons
 
 
@@ -174,16 +195,6 @@ def channel_is_monitored(channel: Any, cfg: dict[str, Any]) -> bool:
     if isinstance(channel, discord.Thread):
         return channel.parent_id in ids
     return getattr(channel, "id", None) in ids
-
-
-def can_moderate(member: discord.Member, channel: Any) -> bool:
-    perms = channel.permissions_for(member)
-    return perms.administrator or perms.manage_messages
-
-
-def is_admin(member: discord.abc.User) -> bool:
-    perms = getattr(member, "guild_permissions", None)
-    return bool(perms and (perms.administrator or perms.manage_guild))
 
 
 class GitHubStore:
@@ -407,9 +418,6 @@ async def on_message(message: discord.Message) -> None:
     cfg = guild_config(message.guild.id)
     if not channel_is_monitored(message.channel, cfg):
         return
-    if cfg.get("ignore_admins") and isinstance(message.author, discord.Member):
-        if can_moderate(message.author, message.channel):
-            return
 
     reasons = moderation_reasons(message, cfg)
     if not reasons:
@@ -434,146 +442,9 @@ async def on_message(message: discord.Message) -> None:
     await log_deletion(message, reasons, deleted)
 
 
-def build_settings_embed(guild: discord.Guild, cfg: dict[str, Any]) -> discord.Embed:
-    def status(value: Any) -> str:
-        return "включено" if value else "выключено"
-
-    log_channel = None
-    if cfg.get("log_channel_id"):
-        log_channel = guild.get_channel(int(cfg["log_channel_id"]))
-
-    if cfg.get("channels_mode") == "selected":
-        names = []
-        for cid in cfg.get("channels") or []:
-            ch = guild.get_channel(int(cid))
-            if ch is not None:
-                names.append(ch.mention)
-        channels_value = ", ".join(names)[:1024] if names else "не выбрано (бот не следит ни за одним каналом)"
-    else:
-        channels_value = "все текстовые каналы"
-
-    embed = discord.Embed(
-        title="Настройки авто-модерации",
-        description="Бот удаляет сообщения с включёнными типами контента и пишет отчёт в канал логов.",
-        color=discord.Color.blurple(),
-    )
-    embed.add_field(name="Фото", value=status(cfg.get("delete_images")), inline=True)
-    embed.add_field(name="Видео", value=status(cfg.get("delete_videos")), inline=True)
-    embed.add_field(name="Ссылки", value=status(cfg.get("delete_links")), inline=True)
-    embed.add_field(name="Не трогать админов и модераторов", value=status(cfg.get("ignore_admins")), inline=True)
-    embed.add_field(
-        name="Канал для логов",
-        value=log_channel.mention if log_channel else "не выбран",
-        inline=True,
-    )
-    embed.add_field(name="Каналы под наблюдением", value=channels_value, inline=False)
-    return embed
-
-
-class SettingsView(discord.ui.View):
-    def __init__(self, guild: discord.Guild, author_id: int) -> None:
-        super().__init__(timeout=300)
-        self.guild = guild
-        self.author_id = author_id
-        cfg = guild_config(guild.id)
-
-        for key, label in TOGGLES:
-            on = bool(cfg.get(key))
-            button = discord.ui.Button(
-                label=f"{label}: {'вкл' if on else 'выкл'}",
-                style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
-                custom_id=f"toggle:{key}",
-                row=0,
-            )
-            button.callback = self._make_toggle_callback(key)
-            self.add_item(button)
-
-        self.log_select = discord.ui.ChannelSelect(
-            placeholder="Выбери канал для логов…",
-            channel_types=[discord.ChannelType.text],
-            custom_id="log_channel",
-            row=1,
-            min_values=1,
-            max_values=1,
-        )
-        self.log_select.callback = self._on_log_channel
-        self.add_item(self.log_select)
-
-        reset = discord.ui.Button(
-            label="Убрать канал логов",
-            style=discord.ButtonStyle.danger,
-            custom_id="reset_log_channel",
-            row=2,
-            disabled=not cfg.get("log_channel_id"),
-        )
-        reset.callback = self._on_reset_log_channel
-        self.add_item(reset)
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
-                "Это меню открыл другой админ. Открой своё через /settings.",
-                ephemeral=True,
-            )
-            return False
-        return True
-
-    def _make_toggle_callback(self, key: str):
-        async def callback(interaction: discord.Interaction) -> None:
-            cfg = guild_config(self.guild.id)
-            cfg[key] = not bool(cfg.get(key))
-            save_local_config()
-            await self._refresh(interaction)
-
-        return callback
-
-    async def _on_log_channel(self, interaction: discord.Interaction) -> None:
-        cfg = guild_config(self.guild.id)
-        cfg["log_channel_id"] = self.log_select.values[0].id
-        save_local_config()
-        await self._refresh(interaction)
-
-    async def _on_reset_log_channel(self, interaction: discord.Interaction) -> None:
-        cfg = guild_config(self.guild.id)
-        cfg["log_channel_id"] = None
-        save_local_config()
-        await self._refresh(interaction)
-
-    async def _refresh(self, interaction: discord.Interaction) -> None:
-        cfg = guild_config(self.guild.id)
-        view = SettingsView(self.guild, self.author_id)
-        await interaction.response.edit_message(
-            embed=build_settings_embed(self.guild, cfg),
-            view=view,
-        )
-
-
-@bot.tree.command(name="settings", description="Настройки авто-модерации (только для админов)")
-@app_commands.default_permissions(manage_guild=True)
-async def settings(interaction: discord.Interaction) -> None:
-    if interaction.guild is None:
-        await interaction.response.send_message("Команда работает только на сервере.", ephemeral=True)
-        return
-    if not is_admin(interaction.user):
-        await interaction.response.send_message(
-            "Нужны права администратора или «Управление сервером».",
-            ephemeral=True,
-        )
-        return
-
-    cfg = guild_config(interaction.guild.id)
-    embed = build_settings_embed(interaction.guild, cfg)
-
-    if REMOTE:
-        if PANEL_URL:
-            embed.add_field(name="Где менять настройки", value=f"На сайте: {PANEL_URL}", inline=False)
-        else:
-            embed.add_field(name="Где менять настройки", value="На веб-панели (файл settings.json в репозитории).", inline=False)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-        return
-
-    view = SettingsView(interaction.guild, interaction.user.id)
-    await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+@bot.tree.command(name="hi", description="Поздороваться")
+async def hi(interaction: discord.Interaction) -> None:
+    await interaction.response.send_message(HI_MESSAGE)
 
 
 @bot.tree.error
