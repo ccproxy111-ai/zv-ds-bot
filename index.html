@@ -120,7 +120,28 @@
     outline: none;
   }
   input[type=text]:focus, input[type=password]:focus, select:focus { border-color: var(--accent); }
+  input[type=number] {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font: inherit;
+    outline: none;
+  }
+  input[type=number]:focus { border-color: var(--accent); }
   select { cursor: pointer; }
+  .cd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .cd-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; }
+  .cd-name { display: flex; flex-direction: column; min-width: 0; }
+  .cd-name .cmd { font-weight: 600; word-break: break-word; }
+  .cd-name .sub { color: var(--muted); font-size: 12px; }
+  .cd-input { display: flex; align-items: center; gap: 6px; flex: none; }
+  .cd-input input { width: 76px; text-align: right; }
+  .cd-input .unit { color: var(--muted); font-size: 13px; }
+  .cd-item.modified { border-color: rgba(88, 101, 242, .65); box-shadow: 0 0 0 1px rgba(88, 101, 242, .25) inset; }
+  input.cd-invalid { border-color: rgba(237, 66, 69, .8); }
+  .panel-locked .card input, .panel-locked .card .btn { pointer-events: none; opacity: .55; }
   .form-actions { display: flex; gap: 10px; flex-wrap: wrap; }
   .error {
     background: rgba(237, 66, 69, .12);
@@ -408,6 +429,17 @@
     { key: 'delete_links', icon: '🔗', tint: 'tint-cyan', title: 'Ссылки', sub: 'http://, https://, www., приглашения discord.gg' },
     { key: 'delete_text', icon: '💬', tint: 'tint-red', title: 'Любой текст', sub: 'Удалять любые сообщения с текстом — даже без ссылок: «Ало», «Привет» и т. п.' }
   ];
+  var COMMAND_INFO = {
+    hi: { icon: '👋', title: 'hi', sub: 'поздороваться (hi, привет)' },
+    'привет': { icon: '👋', title: 'привет', sub: 'поздороваться (hi, привет)' },
+    кто: { icon: '🎲', title: 'кто', sub: 'случайный участник сервера (кто, who)' },
+    who: { icon: '🎲', title: 'who', sub: 'случайный участник сервера (кто, who)' },
+    im: { icon: '💯', title: 'im', sub: 'случайный процент (im, я)' },
+    'я': { icon: '💯', title: 'я', sub: 'случайный процент (im, я)' },
+    'цитата': { icon: '📜', title: 'цитата', sub: 'случайная цитата с сервера (цитата, quote)' },
+    quote: { icon: '📜', title: 'quote', sub: 'случайная цитата с сервера (цитата, quote)' }
+  };
+  var CD_MAX = 86400;
   var LS_KEY = 'automod.conn.v1';
 
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -592,8 +624,60 @@
     return n;
   }
 
+  function cooldownValue(v) {
+    var text = String(v == null ? '' : v).trim().replace(',', '.');
+    if (!text) return 0;
+    if (!/^\d+(\.\d+)?$/.test(text)) return NaN;
+    var n = Number(text);
+    if (!isFinite(n)) return NaN;
+    if (n <= 0) return 0;
+    if (n > CD_MAX) n = CD_MAX;
+    return Math.round(n * 10) / 10;
+  }
+
+  function showCooldownError(input, text) {
+    input.classList.toggle('cd-invalid', !!text);
+    input.title = text || '';
+  }
+
+  function fmtCooldown(v) {
+    var n = cooldownValue(v);
+    if (!n) return '';
+    return String(n);
+  }
+
+  function cooldownsFromStored(raw) {
+    var out = {};
+    var src = raw && typeof raw === 'object' ? raw.cooldowns : null;
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return out;
+    Object.keys(src).forEach(function (k) {
+      var n = cooldownValue(src[k]);
+      if (n > 0) out[String(k).toLowerCase()] = n;
+    });
+    return out;
+  }
+
+  function commandCatalog() {
+    var list = (repoState && Array.isArray(repoState.commands)) ? repoState.commands : null;
+    if (list && list.length) {
+      return list.map(function (c) {
+        var name = String(c.name || '');
+        var info = COMMAND_INFO[name] || {};
+        return {
+          name: name,
+          icon: info.icon || '⚙️',
+          title: info.title || name,
+          sub: info.sub || (c.description || 'команда бота') + ' (только в боте)'
+        };
+      }).filter(function (c) { return c.name; });
+    }
+    return Object.keys(COMMAND_INFO).map(function (k) {
+      return { name: k, icon: COMMAND_INFO[k].icon, title: COMMAND_INFO[k].title, sub: COMMAND_INFO[k].sub };
+    });
+  }
+
   function cfgForUi(gid) {
-    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null };
+    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, cooldowns: {} };
     var raw = settings[gid];
     if (!raw || typeof raw !== 'object') return cfg;
     var rawChannels = raw.channels;
@@ -617,13 +701,18 @@
       }
     }
     cfg.log_channel_id = raw.log_channel_id != null ? String(raw.log_channel_id) : null;
+    cfg.cooldowns = cooldownsFromStored(raw);
     return cfg;
   }
 
   function cfgToStored(cfg) {
-    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null };
+    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, cooldowns: {} };
     Object.keys(cfg.channels).forEach(function (cid) {
       out.channels[String(cid)] = copyRules(cfg.channels[cid]);
+    });
+    Object.keys(cfg.cooldowns || {}).forEach(function (k) {
+      var n = cooldownValue(cfg.cooldowns[k]);
+      if (n > 0) out.cooldowns[String(k).toLowerCase()] = n;
     });
     return out;
   }
@@ -864,6 +953,18 @@
       return toggleRow(r.key, r.icon, r.tint, r.title, r.sub, rules[r.key]);
     }).join('');
 
+    var cooldownsHtml = commandCatalog().map(function (c) {
+      var val = draft.cooldowns ? draft.cooldowns[c.name] : 0;
+      var shown = fmtCooldown(val);
+      return '<div class="cd-item' + (val > 0 ? ' modified' : '') + '">' +
+        '<span class="cd-name"><span class="cmd">' + esc(c.icon) + ' ' + esc(c.name) + '</span><span class="sub">' + esc(c.sub) + '</span></span>' +
+        '<span class="cd-input">' +
+          '<input type="text" inputmode="decimal" autocomplete="off" data-cd="' + esc(c.name) + '" value="' + esc(shown) + '" placeholder="0" aria-label="Кулдаун для ' + esc(c.name) + '">' +
+          '<span class="unit">сек</span>' +
+        '</span>' +
+      '</div>';
+    }).join('');
+
     var logOptions = '<option value="">— не вести логи —</option>' + channels.map(function (c) {
       return '<option value="' + esc(c.id) + '"' + (draft.log_channel_id === String(c.id) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
     }).join('');
@@ -895,6 +996,17 @@
         '<p class="card-sub">Бот удаляет сообщение, если в нём есть что-то из включённого.</p>' +
         rulesHtml +
         '<div class="warn" id="textWarn" hidden>⚠️ Включён пункт «Любой текст» — бот будет удалять любое сообщение, в котором есть текст.</div>' +
+      '</section>' +
+
+      '<section class="card">' +
+        '<div class="card-head"><h2>⏱️ Кулдауны команд</h2>' +
+          '<div class="ch-actions">' +
+            '<button type="button" class="btn small ghost" data-act="cd-none">Сбросить все</button>' +
+          '</div>' +
+        '</div>' +
+        '<p class="card-sub">Задержка в секундах для каждой команды: после ответа бота команду нельзя вызвать снова этому же участнику, пока не истечёт время. <b>0</b> или пусто — без ограничения. Действует на сервер ' + esc(guild.name) + ' отдельно для каждого участника (и для <code>!команда</code>, и для <code>/команда</code>). Максимум — 86400 с (сутки).</p>' +
+        '<div class="cd-grid">' + cooldownsHtml + '</div>' +
+        '<div class="muted small" style="margin-top:10px">Список команд берётся от самого бота — новые команды появляются здесь автоматически.</div>' +
       '</section>' +
 
       '<section class="card">' +
@@ -966,6 +1078,23 @@
       errorText = '';
       saveNoticeType = '';
       updateSaveUi();
+    } else if (t.matches('input[data-cd]')) {
+      var cmdName = t.dataset.cd;
+      var n = cooldownValue(t.value);
+      if (isNaN(n)) {
+        showCooldownError(t, 'Введи число секунд: например 0, 30 или 1,5');
+        return;
+      }
+      showCooldownError(t, '');
+      if (n > 0) draft.cooldowns[cmdName] = n;
+      else delete draft.cooldowns[cmdName];
+      t.value = n ? fmtCooldown(n) : '';
+      var item = t.closest ? t.closest('.cd-item') : null;
+      if (item) item.classList.toggle('modified', n > 0);
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      updateSaveUi();
     }
   });
 
@@ -992,6 +1121,13 @@
       if (!draft) return;
       var value = act === 'rules-all';
       applyRulesChange(function (r) { RULE_KEYS.forEach(function (k) { r[k] = value; }); });
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      renderGuildPanel();
+    } else if (act === 'cd-none') {
+      if (!draft) return;
+      draft.cooldowns = {};
       dirty = true;
       errorText = '';
       saveNoticeType = '';
