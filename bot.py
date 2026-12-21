@@ -802,12 +802,17 @@ async def check_command_cooldown(ctx: commands.Context) -> bool:
     left = cooldown_remaining(guild, user.id, command.qualified_name, now)
     if left > 0:
         text = f"⏳ Команда на кулдауне — попробуй через {format_cooldown_left(left)}."
-        if getattr(ctx, "interaction", None) is not None:
-            return False
-        try:
-            await ctx.reply(text, mention_author=False, delete_after=5.0)
-        except discord.HTTPException:
-            pass
+        interaction = getattr(ctx, "interaction", None)
+        if interaction is not None:
+            try:
+                await interaction.response.send_message(text, ephemeral=True)
+            except discord.HTTPException:
+                pass
+        else:
+            try:
+                await ctx.reply(text, mention_author=False, delete_after=5.0)
+            except discord.HTTPException:
+                pass
         return False
     COMMAND_COOLDOWNS[command_cooldown_key(guild, user.id, command.qualified_name)] = now + seconds
     return True
