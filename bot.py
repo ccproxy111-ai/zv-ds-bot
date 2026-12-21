@@ -5,6 +5,7 @@ import base64
 import json
 import logging
 import os
+import random
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +36,8 @@ CONFIG_SYNC_SECONDS = 5
 STATE_PUBLISH_SECONDS = 60
 NOTICE_LIFETIME = 15.0
 NOTICE_THREAD_NAME = "Уведомление"
+NOTICE_THREADS: dict[tuple[int, int], int] = {}
+NOTICE_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
 
 IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".webp", ".bmp",
@@ -79,8 +82,19 @@ DEFAULT_GUILD: dict[str, Any] = {
     "log_channel_id": None,
 }
 
-HI_MESSAGE = "Привет петушара 🐓"
+HI_VARIANTS: tuple[tuple[str, int], ...] = (
+    ("Привет петушара 🐓", 70),
+    ("Дарова", 20),
+    ("Ну привет 🥵", 9),
+    ("Пока.", 1),
+)
 FORBIDDEN_REPLY = "Ты далбоёб? Ты не видишь как канал называется?"
+
+
+def pick_hi_reply() -> str:
+    texts = [text for text, _ in HI_VARIANTS]
+    weights = [weight for _, weight in HI_VARIANTS]
+    return random.choices(texts, weights=weights, k=1)[0]
 
 
 def _to_int(value: Any) -> int | None:
@@ -326,6 +340,9 @@ class AutoModBot(commands.Bot):
         )
         if REMOTE:
             await publish_state_once()
+        if not getattr(self, "_notice_cleanup_done", False):
+            self._notice_cleanup_done = True
+            asyncio.create_task(cleanup_legacy_notice_threads())
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
         log.info("Добавлен на сервер %s (%s)", guild.name, guild.id)
@@ -498,32 +515,84 @@ async def on_message(message: discord.Message) -> None:
     await log_deletion(message, reasons, deleted)
 
 
+def notice_thread_name(author: discord.abc.User) -> str:
+    return f"{NOTICE_THREAD_NAME} — {author.name}"[:100]
+
+
+def find_cached_notice_thread(target: discord.TextChannel, author: discord.abc.User) -> discord.Thread | None:
+    key = (target.id, author.id)
+    thread_id = NOTICE_THREADS.get(key)
+    if thread_id is not None:
+        thread = target.guild.get_thread(thread_id)
+        if thread is not None:
+            return thread
+        NOTICE_THREADS.pop(key, None)
+    name = notice_thread_name(author)
+    for thread in target.threads:
+        if thread.name == name and thread.owner_id == bot.user.id:
+            NOTICE_THREADS[key] = thread.id
+            return thread
+    return None
+
+
+async def find_notice_thread(target: discord.TextChannel, author: discord.abc.User) -> discord.Thread | None:
+    thread = find_cached_notice_thread(target, author)
+    if thread is not None:
+        return thread
+    name = notice_thread_name(author)
+    try:
+        async for old in target.archived_threads(private=True, limit=100):
+            if old.name == name and old.owner_id == bot.user.id:
+                NOTICE_THREADS[(target.id, author.id)] = old.id
+                try:
+                    return await old.edit(archived=False)
+                except discord.HTTPException:
+                    return old
+    except discord.HTTPException:
+        pass
+    return None
+
+
+async def create_notice_thread(target: discord.TextChannel, author: discord.abc.User) -> discord.Thread:
+    thread = await target.create_thread(
+        name=notice_thread_name(author),
+        type=discord.ChannelType.private_thread,
+        invitable=False,
+        auto_archive_duration=10080,
+    )
+    NOTICE_THREADS[(target.id, author.id)] = thread.id
+    try:
+        await thread.add_user(author)
+    except discord.HTTPException:
+        log.exception("Не удалось добавить автора в ветку уведомлений %s", thread.id)
+    return thread
+
+
 async def notify_author(message: discord.Message) -> None:
     channel = message.channel
     author = message.author
     target: Any = channel.parent if isinstance(channel, discord.Thread) else channel
     if isinstance(target, discord.TextChannel):
-        try:
-            thread = await target.create_thread(
-                name=NOTICE_THREAD_NAME,
-                type=discord.ChannelType.private_thread,
-                invitable=False,
-            )
-        except discord.HTTPException:
-            log.exception("Не удалось создать приватный тред в #%s", target.name)
-        else:
-            try:
-                await thread.add_user(author)
-                await thread.send(FORBIDDEN_REPLY)
-                await asyncio.sleep(NOTICE_LIFETIME)
-            except discord.HTTPException:
-                log.exception("Не удалось отправить уведомление в приватный тред")
-            finally:
+        lock = NOTICE_LOCKS.setdefault((target.id, author.id), asyncio.Lock())
+        async with lock:
+            thread = await find_notice_thread(target, author)
+            if thread is None:
                 try:
-                    await thread.delete()
+                    thread = await create_notice_thread(target, author)
                 except discord.HTTPException:
-                    log.exception("Не удалось удалить приватный тред %s", thread.id)
-            return
+                    log.exception("Не удалось создать ветку уведомлений в #%s", target.name)
+                    thread = None
+            if thread is not None:
+                try:
+                    if thread.archived:
+                        thread = await thread.edit(archived=False)
+                    await thread.send(FORBIDDEN_REPLY)
+                    return
+                except discord.Forbidden:
+                    log.warning("Нет прав писать в ветку уведомлений %s", thread.id)
+                except discord.HTTPException:
+                    log.exception("Не удалось отправить уведомление в ветку %s", thread.id)
+                return
     if not hasattr(channel, "send"):
         return
     try:
@@ -536,9 +605,44 @@ async def notify_author(message: discord.Message) -> None:
         log.exception("Не удалось отправить уведомление в #%s", getattr(channel, "name", channel.id))
 
 
+async def cleanup_legacy_notice_threads() -> None:
+    me = bot.user
+    if me is None:
+        return
+    for guild in bot.guilds:
+        for channel in guild.text_channels:
+            stale: list[discord.Thread] = []
+            for thread in channel.threads:
+                if thread.name == NOTICE_THREAD_NAME and thread.owner_id == me.id:
+                    stale.append(thread)
+            try:
+                async for old in channel.archived_threads(private=True, limit=100):
+                    if old.name == NOTICE_THREAD_NAME and old.owner_id == me.id:
+                        stale.append(old)
+            except discord.HTTPException:
+                pass
+            for thread in stale:
+                try:
+                    await thread.delete()
+                    log.info("Удалена старая ветка уведомлений %s в #%s", thread.id, channel.name)
+                except discord.NotFound:
+                    pass
+                except discord.HTTPException:
+                    log.exception("Не удалось удалить старую ветку уведомлений %s", thread.id)
+
+
+async def say_hi(ctx: commands.Context) -> None:
+    await ctx.reply(pick_hi_reply())
+
+
 @bot.hybrid_command(name="hi", description="Поздороваться")
 async def hi(ctx: commands.Context) -> None:
-    await ctx.reply(HI_MESSAGE)
+    await say_hi(ctx)
+
+
+@bot.hybrid_command(name="привет", description="Поздороваться")
+async def privet(ctx: commands.Context) -> None:
+    await say_hi(ctx)
 
 
 @bot.event
