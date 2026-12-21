@@ -395,6 +395,15 @@ class AutoModBot(commands.Bot):
         )
         if REMOTE:
             await publish_state_once()
+        if not getattr(self, "_commands_synced", False):
+            self._commands_synced = True
+            for guild in self.guilds:
+                try:
+                    self.tree.copy_global_to(guild=guild)
+                    await self.tree.sync(guild=guild)
+                    log.info("Слэш-команды синхронизированы для сервера %s", guild.id)
+                except Exception:
+                    log.exception("Не удалось синхронизировать команды для сервера %s", guild.id)
         if not getattr(self, "_notice_cleanup_done", False):
             self._notice_cleanup_done = True
             asyncio.create_task(cleanup_legacy_notice_threads())
