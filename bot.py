@@ -4,9 +4,11 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import os
 import random
 import re
+import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,7 +85,57 @@ DEFAULT_GUILD: dict[str, Any] = {
     "default": dict(DEFAULT_RULES),
     "channels": {},
     "log_channel_id": None,
+    "cooldowns": {},
 }
+
+COOLDOWN_DEFAULT = 0.0
+COOLDOWN_MAX = 86400.0
+COOLDOWN_SCOPE = "user"
+
+
+def _to_seconds(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return COOLDOWN_DEFAULT
+    if not math.isfinite(number):
+        return COOLDOWN_DEFAULT
+    if number <= 0:
+        return COOLDOWN_DEFAULT
+    if number > COOLDOWN_MAX:
+        return COOLDOWN_MAX
+    return round(number, 1)
+
+
+def normalize_cooldowns(raw: Any) -> dict[str, float]:
+    out: dict[str, float] = {}
+    if not isinstance(raw, dict):
+        return out
+    for name, value in raw.items():
+        seconds = _to_seconds(value)
+        if seconds > 0:
+            out[str(name).strip().casefold()] = seconds
+    return out
+
+
+def cooldown_get(cfg: dict[str, Any], command_name: str) -> float:
+    cooldowns = cfg.get("cooldowns") if isinstance(cfg, dict) else None
+    if not isinstance(cooldowns, dict):
+        return COOLDOWN_DEFAULT
+    return _to_seconds(cooldowns.get(command_name.casefold(), 0))
+
+
+def cooldown_set(cfg: dict[str, Any], command_name: str, seconds: Any) -> None:
+    cooldowns = cfg.get("cooldowns")
+    if not isinstance(cooldowns, dict):
+        cooldowns = {}
+        cfg["cooldowns"] = cooldowns
+    key = command_name.casefold()
+    value = _to_seconds(seconds)
+    if value > 0:
+        cooldowns[key] = value
+    else:
+        cooldowns.pop(key, None)
 
 HI_VARIANTS: tuple[str, ...] = (
     "Привет петушара 🐓",
@@ -143,6 +195,7 @@ def normalize_guild(raw: Any) -> dict[str, Any]:
         "default": default_rules,
         "channels": overrides,
         "log_channel_id": _to_int(src.get("log_channel_id")),
+        "cooldowns": normalize_cooldowns(src.get("cooldowns")),
     }
 
 
@@ -399,6 +452,26 @@ async def config_sync_loop() -> None:
         log.exception("Ошибка получения настроек из GitHub")
 
 
+def build_command_catalog() -> list[dict[str, Any]]:
+    catalog: dict[str, dict[str, Any]] = {}
+    for command in bot.commands:
+        catalog[command.name] = {
+            "name": command.name,
+            "description": command.short_doc or "",
+            "prefix": True,
+            "slash": False,
+        }
+    for command in bot.tree.get_commands():
+        item = catalog.setdefault(
+            command.name,
+            {"name": command.name, "description": "", "prefix": False, "slash": False},
+        )
+        item["slash"] = True
+        if command.description:
+            item["description"] = command.description
+    return [catalog[name] for name in sorted(catalog)]
+
+
 def build_state_core() -> dict[str, Any]:
     guilds = []
     for guild in sorted(bot.guilds, key=lambda g: g.name.lower()):
@@ -415,6 +488,7 @@ def build_state_core() -> dict[str, Any]:
     return {
         "bot": {"id": str(user.id) if user else None, "tag": str(user) if user else None},
         "guilds": guilds,
+        "commands": build_command_catalog(),
         "settings_sha": bot.last_settings_sha,
     }
 
@@ -671,6 +745,75 @@ async def cleanup_legacy_notice_threads() -> None:
                     pass
                 except discord.HTTPException:
                     log.exception("Не удалось удалить старую ветку уведомлений %s", thread.id)
+
+
+COMMAND_COOLDOWNS: dict[tuple[int, int, str], float] = {}
+
+
+def command_cooldown_key(guild: discord.Guild | None, user_id: int, command_name: str) -> tuple[int, int, str]:
+    return (guild.id if guild is not None else 0, user_id, command_name.casefold())
+
+
+def cooldown_remaining(guild: discord.Guild | None, user_id: int, command_name: str, now: float) -> float:
+    key = command_cooldown_key(guild, user_id, command_name)
+    deadline = COMMAND_COOLDOWNS.get(key)
+    if deadline is None:
+        return 0.0
+    if deadline <= now:
+        COMMAND_COOLDOWNS.pop(key, None)
+        return 0.0
+    return deadline - now
+
+
+def format_cooldown_left(seconds: float) -> str:
+    total = max(1, math.ceil(seconds))
+    if total < 60:
+        return f"{total} сек"
+    minutes, secs = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes} мин" + (f" {secs} сек" if secs else "")
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} ч {minutes} мин"
+
+
+def fmt_cooldown_value(seconds: float) -> str:
+    seconds = round(seconds, 1)
+    if float(seconds).is_integer():
+        return str(int(seconds))
+    return f"{seconds:.1f}".replace(".", ",")
+
+
+async def check_command_cooldown(ctx: commands.Context) -> bool:
+    command = getattr(ctx, "command", None)
+    guild = getattr(ctx, "guild", None)
+    user = getattr(ctx, "author", None)
+    if command is None or guild is None or user is None:
+        return True
+    if getattr(user, "bot", False):
+        return True
+    try:
+        seconds = cooldown_get(guild_config(guild.id), command.qualified_name)
+    except Exception:
+        log.exception("Не удалось прочитать кулдаун команды %s", command.qualified_name)
+        return True
+    if seconds <= 0:
+        return True
+    now = time.monotonic()
+    left = cooldown_remaining(guild, user.id, command.qualified_name, now)
+    if left > 0:
+        text = f"⏳ Команда на кулдауне — попробуй через {format_cooldown_left(left)}."
+        if getattr(ctx, "interaction", None) is not None:
+            return False
+        try:
+            await ctx.reply(text, mention_author=False, delete_after=5.0)
+        except discord.HTTPException:
+            pass
+        return False
+    COMMAND_COOLDOWNS[command_cooldown_key(guild, user.id, command.qualified_name)] = now + seconds
+    return True
+
+
+bot.add_check(check_command_cooldown, call_once=True)
 
 
 async def say_hi(ctx: commands.Context) -> None:
@@ -942,11 +1085,15 @@ async def quote(ctx: commands.Context, *, who: str = "") -> None:
 
 @bot.event
 async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
+    if isinstance(error, commands.CheckFailure):
+        return
     log.error("Ошибка в команде %s: %s", getattr(ctx, "command", None), error)
 
 
 @bot.tree.error
 async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+    if isinstance(error, (app_commands.CheckFailure, commands.CheckFailure)):
+        return
     log.error("Ошибка в слэш-команде: %s", error)
 
 
