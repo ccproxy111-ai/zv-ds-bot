@@ -34,10 +34,12 @@ REMOTE = bool(GITHUB_TOKEN and "/" in GITHUB_REPO)
 
 CONFIG_SYNC_SECONDS = 5
 STATE_PUBLISH_SECONDS = 60
-NOTICE_LIFETIME = 15.0
+NOTICE_LIFETIME = 10.0
 NOTICE_THREAD_NAME = "Уведомление"
 NOTICE_THREADS: dict[tuple[int, int], int] = {}
 NOTICE_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
+NOTICE_DELETE_TASKS: dict[tuple[int, int], asyncio.Task[None]] = {}
+NOTICE_THREAD_GENERATIONS: dict[tuple[int, int], int] = {}
 
 IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".webp", ".bmp",
@@ -514,6 +516,10 @@ async def on_message(message: discord.Message) -> None:
     await log_deletion(message, reasons, deleted)
 
 
+def is_notice_thread_name(name: str) -> bool:
+    return name == NOTICE_THREAD_NAME or name.startswith(NOTICE_THREAD_NAME + " — ")
+
+
 def notice_thread_name(author: discord.abc.User) -> str:
     return f"{NOTICE_THREAD_NAME} — {author.name}"[:100]
 
@@ -567,12 +573,47 @@ async def create_notice_thread(target: discord.TextChannel, author: discord.abc.
     return thread
 
 
+async def delete_notice_thread_later(
+    thread: discord.Thread,
+    key: tuple[int, int],
+    generation: int,
+) -> None:
+    try:
+        await asyncio.sleep(NOTICE_LIFETIME)
+    except asyncio.CancelledError:
+        return
+    if NOTICE_THREAD_GENERATIONS.get(key) != generation:
+        return
+    try:
+        await thread.delete()
+        log.info("Ветка уведомлений %s удалена через %.0f с", thread.id, NOTICE_LIFETIME)
+    except discord.NotFound:
+        pass
+    except discord.HTTPException:
+        log.exception("Не удалось удалить ветку уведомлений %s", thread.id)
+    finally:
+        if NOTICE_THREADS.get(key) == thread.id:
+            NOTICE_THREADS.pop(key, None)
+        if NOTICE_DELETE_TASKS.get(key) is asyncio.current_task():
+            NOTICE_DELETE_TASKS.pop(key, None)
+
+
+def schedule_notice_thread_deletion(thread: discord.Thread, key: tuple[int, int]) -> None:
+    generation = NOTICE_THREAD_GENERATIONS.get(key, 0) + 1
+    NOTICE_THREAD_GENERATIONS[key] = generation
+    previous = NOTICE_DELETE_TASKS.pop(key, None)
+    if previous is not None and not previous.done():
+        previous.cancel()
+    NOTICE_DELETE_TASKS[key] = asyncio.create_task(delete_notice_thread_later(thread, key, generation))
+
+
 async def notify_author(message: discord.Message) -> None:
     channel = message.channel
     author = message.author
     target: Any = channel.parent if isinstance(channel, discord.Thread) else channel
     if isinstance(target, discord.TextChannel):
-        lock = NOTICE_LOCKS.setdefault((target.id, author.id), asyncio.Lock())
+        key = (target.id, author.id)
+        lock = NOTICE_LOCKS.setdefault(key, asyncio.Lock())
         async with lock:
             thread = await find_notice_thread(target, author)
             if thread is None:
@@ -586,6 +627,7 @@ async def notify_author(message: discord.Message) -> None:
                     if thread.archived:
                         thread = await thread.edit(archived=False)
                     await thread.send(FORBIDDEN_REPLY)
+                    schedule_notice_thread_deletion(thread, key)
                     return
                 except discord.Forbidden:
                     log.warning("Нет прав писать в ветку уведомлений %s", thread.id)
@@ -612,11 +654,11 @@ async def cleanup_legacy_notice_threads() -> None:
         for channel in guild.text_channels:
             stale: list[discord.Thread] = []
             for thread in channel.threads:
-                if thread.name == NOTICE_THREAD_NAME and thread.owner_id == me.id:
+                if is_notice_thread_name(thread.name) and thread.owner_id == me.id:
                     stale.append(thread)
             try:
                 async for old in channel.archived_threads(private=True, limit=100):
-                    if old.name == NOTICE_THREAD_NAME and old.owner_id == me.id:
+                    if is_notice_thread_name(old.name) and old.owner_id == me.id:
                         stale.append(old)
             except discord.HTTPException:
                 pass
@@ -672,6 +714,23 @@ async def kto(ctx: commands.Context, *, phrase: str = "") -> None:
 @bot.hybrid_command(name="who", description="Выбрать случайного участника сервера")
 async def who(ctx: commands.Context, *, phrase: str = "") -> None:
     await say_who(ctx, phrase)
+
+
+async def say_im(ctx: commands.Context, phrase: str = "") -> None:
+    text = phrase.strip()[:1800]
+    percent = random.randint(1, 100)
+    answer = f"{ctx.author.mention} {text} - на {percent}%" if text else f"{ctx.author.mention} - на {percent}%"
+    await ctx.reply(answer)
+
+
+@bot.hybrid_command(name="im", description="Случайный процент")
+async def im(ctx: commands.Context, *, phrase: str = "") -> None:
+    await say_im(ctx, phrase)
+
+
+@bot.hybrid_command(name="я", description="Случайный процент")
+async def ya(ctx: commands.Context, *, phrase: str = "") -> None:
+    await say_im(ctx, phrase)
 
 
 @bot.event
