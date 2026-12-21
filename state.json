@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-21T16:17:45+00:00",
+  "updated_at": "2026-12-21T16:46:07+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -117,5 +117,5 @@
       "slash": true
     }
   ],
-  "settings_sha": "e3691e14dd5c4d7d22dd36afc3ce926b056fb6f2"
+  "settings_sha": "abe7bdcdfe0740c0c0898ae542ff3c0371300a56"
 }
