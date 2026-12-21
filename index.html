@@ -167,10 +167,10 @@
   .help ol { margin: 10px 0 6px; padding-left: 20px; }
   .help li { margin-bottom: 6px; }
 
-  /* ---------- App layout: guild rail + sidebar + main ---------- */
+  /* ---------- App layout: only the server rail on the left + main column ---------- */
   .app {
     display: grid;
-    grid-template-columns: 72px 240px minmax(0, 1fr);
+    grid-template-columns: 76px minmax(0, 1fr);
     height: calc(100vh - 48px);
     min-height: 0;
   }
@@ -183,6 +183,12 @@
     gap: 8px;
     overflow-y: auto;
   }
+  #railGuilds {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
   .rail-item {
     position: relative;
     width: 48px; height: 48px;
@@ -190,27 +196,37 @@
     border: none;
     background: #313338;
     color: var(--text-2);
-    font: 700 16px var(--font);
+    font: 700 17px var(--font);
     cursor: pointer;
     display: grid; place-items: center;
-    transition: border-radius .15s, background .15s, color .15s;
+    transition: border-radius .15s, background .15s, color .15s, transform .15s;
     flex: none;
   }
-  .rail-item:hover { border-radius: 14px; background: var(--accent); color: #fff; }
-  .rail-item.active { border-radius: 14px; background: var(--accent); color: #fff; }
+  .rail-item:hover { border-radius: 14px; background: var(--accent); color: #fff; transform: translateY(-1px); }
+  .rail-item.active { border-radius: 14px; background: var(--accent); color: #fff; box-shadow: 0 4px 12px rgba(88, 101, 242, .35); }
   .rail-item.active::before {
     content: "";
     position: absolute;
-    left: -13px; top: 50%;
+    left: -14px; top: 50%;
     width: 8px; height: 22px;
     margin-top: -11px;
+    border-radius: 0 4px 4px 0;
+    background: #fff;
+    transition: height .15s;
+  }
+  .rail-item:hover::before {
+    content: "";
+    position: absolute;
+    left: -14px; top: 50%;
+    width: 8px; height: 10px;
+    margin-top: -5px;
     border-radius: 0 4px 4px 0;
     background: #fff;
   }
   .rail-item:hover::after {
     content: attr(data-tip);
     position: absolute;
-    left: 58px; top: 50%;
+    left: 62px; top: 50%;
     transform: translateY(-50%);
     background: #000;
     color: #fff;
@@ -223,85 +239,7 @@
     pointer-events: none;
     box-shadow: 0 4px 12px rgba(0, 0, 0, .4);
   }
-  .rail-sep { width: 32px; height: 2px; background: #35363c; border-radius: 1px; margin: 2px 0; }
-  .rail-refresh { width: 40px; height: 40px; border-radius: 50%; font-size: 18px; }
-
-  .sidebar {
-    background: var(--sidebar);
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .side-server {
-    height: 48px;
-    flex: none;
-    padding: 0 16px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    color: #fff;
-    font-weight: 700;
-    font-size: 15px;
-    box-shadow: 0 1px 0 rgba(0, 0, 0, .2);
-  }
-  .side-server-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .side-server-caret { color: var(--muted); font-size: 16px; line-height: 1; }
-  #guildList { overflow-y: auto; padding: 0 8px 10px; flex: 1; display: flex; flex-direction: column; min-height: 0; }
-  .side-section {
-    padding: 14px 8px 4px;
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    color: var(--muted-2);
-    letter-spacing: .02em;
-  }
-  .sc-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    text-align: left;
-    background: transparent;
-    border: none;
-    color: var(--muted);
-    border-radius: 4px;
-    padding: 6px 8px;
-    font: 500 15px/1.2 var(--font);
-    cursor: pointer;
-    margin-bottom: 1px;
-    flex: none;
-  }
-  .sc-item:hover { background: #35373c; color: var(--text); }
-  .sc-item.active { background: #404249; color: #fff; font-weight: 600; }
-  .sc-item .ico { font-size: 16px; width: 22px; text-align: center; flex: none; }
-  .sc-item .sc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .sc-item .sc-sub { font-size: 11px; color: var(--muted-2); font-weight: 500; flex: none; }
-  .sc-item.active .sc-sub { color: #cfd1d5; }
-  .side-user {
-    margin-top: auto;
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 8px;
-    background: #232428;
-    border-radius: 6px;
-    position: sticky;
-    bottom: 0;
-  }
-  .user-avatar {
-    width: 32px; height: 32px; flex: none;
-    border-radius: 50%;
-    background: var(--accent);
-    display: grid; place-items: center;
-    font-size: 16px;
-  }
-  .user-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-  .user-name { color: #fff; font-weight: 600; font-size: 13px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .user-tag { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .user-status { width: 10px; height: 10px; border-radius: 50%; background: var(--green); flex: none; }
+  .rail-empty { color: var(--muted-2); font-size: 12px; text-align: center; padding: 8px 4px; line-height: 1.3; }
 
   .main-col {
     min-width: 0;
@@ -414,6 +352,39 @@
     padding: 8px 10px;
     font-size: 13px;
   }
+
+  /* ---------- Scope (channel) picker ---------- */
+  .scope-list { display: flex; flex-direction: column; gap: 4px; }
+  .scope-list .sc-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    background: #2b2d31;
+    border: none;
+    color: var(--text-2);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font: 500 14px/1.2 var(--font);
+    cursor: pointer;
+    transition: background .12s, color .12s;
+    flex: none;
+  }
+  .scope-list .sc-item:hover { background: #35373c; color: var(--text); }
+  .scope-list .sc-item.active { background: #404249; color: #fff; font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+  .scope-list .sc-item .ico {
+    width: 26px; height: 26px;
+    border-radius: 8px;
+    background: #404249;
+    display: grid; place-items: center;
+    font-size: 14px;
+    color: var(--muted);
+    flex: none;
+  }
+  .scope-list .sc-item.active .ico { background: var(--accent); color: #fff; }
+  .scope-list .sc-item .sc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scope-list .sc-item .sc-sub { font-size: 11.5px; color: var(--muted); font-weight: 500; flex: none; }
 
   /* ---------- Rule rows / switches ---------- */
   .row {
@@ -580,16 +551,16 @@
   .panel-locked .cd-input input,
   .panel-locked select { pointer-events: none; opacity: .55; }
   .panel-locked .btn[data-act="cancel"] { pointer-events: auto; opacity: .55; }
-  .locked .rail-item, .locked .sc-item { pointer-events: none; opacity: .55; }
+  .locked .rail-item { pointer-events: none; opacity: .55; }
 
   /* ---------- Responsive ---------- */
   @media (max-width: 900px) {
     .topbar { padding: 0 10px; }
     .brand-sub { display: none; }
-    .app { grid-template-columns: 56px minmax(0, 1fr); height: auto; min-height: calc(100vh - 48px); }
+    .app { grid-template-columns: 60px minmax(0, 1fr); height: auto; min-height: calc(100vh - 48px); }
     .rail { padding: 8px 0; }
-    .sidebar { display: none; }
-    .main-col { grid-column: 2; min-height: calc(100vh - 48px); }
+    .rail-item { width: 42px; height: 42px; font-size: 15px; }
+    .main-col { min-height: calc(100vh - 48px); }
     #guildPanel { overflow: visible; padding: 12px 12px 20px; }
     .guild-banner { padding: 12px 14px; }
     .tabs { padding: 0 12px; gap: 14px; }
@@ -607,7 +578,8 @@
     </div>
   </div>
   <div class="top-actions">
-    <button id="btnSound" class="sound-btn on" type="button" title="Звуки пузырьков">🔊 Звуки</button>
+    <button id="btnSound" class="sound-btn on" type="button" title="Звуки интерфейса">🔊 Звуки</button>
+    <button id="btnRefresh" class="sound-btn" type="button" title="Обновить список серверов и настроек">⟳ Обновить</button>
     <span id="connStatus" class="pill" hidden></span>
     <button id="btnSetup" class="btn ghost small" type="button" hidden>Подключение</button>
   </div>
@@ -652,13 +624,8 @@
   </section>
 
   <section id="appView" class="app" hidden>
-    <aside class="rail" id="rail">
+    <aside class="rail" id="rail" aria-label="Выбор сервера">
       <div id="railGuilds"></div>
-      <div class="rail-sep"></div>
-      <button class="rail-item rail-refresh" id="btnRefresh" type="button" data-tip="Обновить список серверов и настроек">⟳</button>
-    </aside>
-    <aside class="sidebar">
-      <div id="guildList"></div>
     </aside>
     <div class="main-col">
       <div id="guildBanner"></div>
@@ -744,7 +711,6 @@
     setupView: $('#setupView'),
     appView: $('#appView'),
     railGuilds: $('#railGuilds'),
-    guildList: $('#guildList'),
     guildBanner: $('#guildBanner'),
     tabs: $('#mainTabs'),
     panel: $('#guildPanel'),
@@ -762,8 +728,9 @@
     btnDisconnect: $('#btnDisconnect')
   };
 
-  // ---------- bubble sounds (Web Audio) ----------
+  // ---------- modern layered UI sounds (Web Audio, no external files) ----------
   var audioCtx = null;
+  var noiseBuffer = null;
   function audio() {
     if (!soundOn) return null;
     try {
@@ -774,37 +741,136 @@
       return audioCtx;
     } catch (e) { return null; }
   }
-  function bubble(freq, start, dur, vol, endFreq) {
-    var ctx = audio();
-    if (!ctx) return;
+  // One soft FM "pluck": sine carrier + sine modulator with fast-decaying index.
+  // Square-ish harmonics + 3-5 ms attack + exponential decay sound like modern glassy UI blips.
+  function pluck(ctx, dest, t, freq, dur, vol, opts) {
+    opts = opts || {};
+    var ratio = opts.ratio == null ? 2 : opts.ratio;
+    var index = opts.index == null ? 2.4 : opts.index;
+    var glide = opts.glide || 0;
+    var attack = opts.attack == null ? 0.004 : opts.attack;
+    var carrier = ctx.createOscillator();
+    var mod = ctx.createOscillator();
+    var modGain = ctx.createGain();
+    var vca = ctx.createGain();
+    carrier.type = 'sine';
+    mod.type = 'sine';
+    carrier.frequency.setValueAtTime(freq, t);
+    if (glide) carrier.frequency.exponentialRampToValueAtTime(Math.max(30, freq * glide), t + dur);
+    mod.frequency.setValueAtTime(freq * ratio, t);
+    modGain.gain.setValueAtTime(freq * index, t);
+    modGain.gain.exponentialRampToValueAtTime(Math.max(1, freq * 0.02), t + Math.min(dur, 0.09));
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+    vca.gain.setValueAtTime(0.0001, t);
+    vca.gain.linearRampToValueAtTime(vol, t + attack);
+    vca.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    carrier.connect(vca);
+    vca.connect(dest);
+    carrier.start(t);
+    mod.start(t);
+    carrier.stop(t + dur + 0.03);
+    mod.stop(t + dur + 0.03);
+  }
+  // Tiny filtered noise burst (air / tick layer, adds the "modern glassy" crispness).
+  function noise(ctx, dest, t, dur, vol, hp) {
     try {
-      var t0 = ctx.currentTime + start;
-      var osc = ctx.createOscillator();
-      var gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t0);
-      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + dur);
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t0);
-      osc.stop(t0 + dur + 0.02);
+      if (!noiseBuffer) {
+        var len = Math.floor(ctx.sampleRate * 0.25);
+        noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
+        var data = noiseBuffer.getChannelData(0);
+        for (var i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      }
+      var src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      var filter = ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(hp || 4000, t);
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(dest);
+      src.start(t);
+      src.stop(t + dur + 0.02);
     } catch (e) {}
   }
+  function withDelay(ctx, t, wet, time, feedback) {
+    try {
+      var delay = ctx.createDelay(1);
+      delay.delayTime.setValueAtTime(time, t);
+      var fb = ctx.createGain();
+      fb.gain.setValueAtTime(feedback, t);
+      var mix = ctx.createGain();
+      mix.gain.setValueAtTime(wet, t);
+      delay.connect(fb);
+      fb.connect(delay);
+      delay.connect(mix);
+      mix.connect(ctx.destination);
+      setTimeout(function () {
+        try { fb.disconnect(); delay.disconnect(); mix.disconnect(); } catch (e) {}
+      }, 2200);
+      return delay;
+    } catch (e) { return ctx.destination; }
+  }
+  // Each sound is a short melody of plucks in D-major pentatonic, normalized to ~0.34 peak.
   var SOUNDS = {
-    click: function () { bubble(520, 0, 0.09, 0.18, 760); },
-    toggle: function () { bubble(440, 0, 0.07, 0.15, 660); bubble(660, 0.05, 0.08, 0.1, 880); },
-    tab: function () { bubble(620, 0, 0.08, 0.14, 900); },
-    save: function () { bubble(520, 0, 0.09, 0.16, 660); bubble(660, 0.08, 0.09, 0.16, 830); bubble(830, 0.16, 0.12, 0.16, 1040); },
-    ok: function () { bubble(880, 0, 0.1, 0.15, 1180); bubble(1180, 0.09, 0.14, 0.13, 1480); },
-    error: function () { bubble(300, 0, 0.12, 0.16, 180); }
+    // soft two-note "tok-bloop" for regular clicks
+    click: function (ctx, t, out) {
+      out = withDelay(ctx, t, 0.12, 0.085, 0.18);
+      pluck(ctx, out, t, 880, 0.055, 0.20, { ratio: 2, index: 1.8 });
+      pluck(ctx, out, t + 0.045, 1318.5, 0.07, 0.16, { ratio: 2, index: 1.4, glide: 1.02 });
+      noise(ctx, ctx.destination, t, 0.018, 0.035, 5200);
+    },
+    // switch toggle: quick rising double blip like a Discord mic indicator
+    toggle: function (ctx, t, out) {
+      var d = withDelay(ctx, t, 0.14, 0.1, 0.2);
+      pluck(ctx, d, t + 0.012, 1046.5, 0.06, 0.20, { ratio: 1, index: 2.2, glide: 1.04 });
+      pluck(ctx, d, t + 0.075, 1568, 0.09, 0.20, { ratio: 2, index: 1.2, glide: 1.02 });
+      noise(ctx, ctx.destination, t + 0.075, 0.025, 0.03, 6000);
+    },
+    // tab switch: airy swoosh + single bright note
+    tab: function (ctx, t, out) {
+      var d = withDelay(ctx, t, 0.16, 0.11, 0.22);
+      pluck(ctx, d, t, 1174.7, 0.07, 0.17, { ratio: 3, index: 1.2, glide: 1.06, attack: 0.006 });
+      noise(ctx, ctx.destination, t, 0.06, 0.045, 3500);
+      pluck(ctx, d, t + 0.03, 1760, 0.11, 0.13, { ratio: 2, index: 0.9, glide: 1.01 });
+    },
+    // save: modern three-note confirm arpeggio (D6 - A6 - D7) with sparkle
+    save: function (ctx, t, out) {
+      var d = withDelay(ctx, t, 0.2, 0.12, 0.25);
+      pluck(ctx, d, t, 1174.7, 0.09, 0.20, { ratio: 2, index: 2.2, glide: 1.01 });
+      pluck(ctx, d, t + 0.07, 1760, 0.10, 0.19, { ratio: 2, index: 1.8 });
+      pluck(ctx, d, t + 0.14, 2349.3, 0.18, 0.20, { ratio: 2, index: 1.4, glide: 0.99 });
+      noise(ctx, ctx.destination, t + 0.14, 0.12, 0.04, 7000);
+    },
+    // applied successfully: quick rising shimmer
+    ok: function (ctx, t, out) {
+      var d = withDelay(ctx, t, 0.22, 0.13, 0.28);
+      pluck(ctx, d, t, 1568, 0.08, 0.18, { ratio: 2, index: 1.6 });
+      pluck(ctx, d, t + 0.06, 2093, 0.09, 0.17, { ratio: 2, index: 1.4 });
+      pluck(ctx, d, t + 0.12, 2793.8, 0.22, 0.16, { ratio: 2, index: 1.0, glide: 0.985 });
+      noise(ctx, ctx.destination, t + 0.12, 0.14, 0.03, 8000);
+    },
+    // error: low double "bomp" with a downward glide
+    error: function (ctx, t, out) {
+      var d = withDelay(ctx, t, 0.1, 0.09, 0.15);
+      pluck(ctx, d, t, 220, 0.14, 0.26, { ratio: 3, index: 2.6, glide: 0.7, attack: 0.006 });
+      pluck(ctx, d, t + 0.1, 196, 0.18, 0.22, { ratio: 3, index: 2.0, glide: 0.65, attack: 0.006 });
+    }
   };
   function playSound(name) {
     if (!soundOn) return;
+    var ctx = audio();
+    if (!ctx) return;
     var fn = SOUNDS[name];
-    if (fn) fn();
+    if (!fn) return;
+    try {
+      fn(ctx, ctx.currentTime + 0.001, ctx.destination);
+      if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+    } catch (e) {}
   }
 
   // ---------- GitHub ----------
@@ -1208,50 +1274,14 @@
 
   function renderGuildList() {
     var guilds = (repoState && Array.isArray(repoState.guilds)) ? repoState.guilds : [];
-    els.railGuilds.style.display = 'flex';
-    els.railGuilds.style.flexDirection = 'column';
-    els.railGuilds.style.alignItems = 'center';
     if (!guilds.length) {
-      els.railGuilds.innerHTML = '';
+      els.railGuilds.innerHTML = '<div class="rail-empty">Серверов<br>пока нет</div>';
       return;
     }
     els.railGuilds.innerHTML = guilds.map(function (g) {
       var letter = String(g.name || '?').trim().charAt(0).toUpperCase() || '?';
       return '<button class="rail-item' + (g.id === selectedGuildId ? ' active' : '') + '" type="button" data-guild="' + esc(g.id) + '" data-tip="' + esc(g.name) + '">' + esc(letter) + '</button>';
-    }).join('<div style="height:8px"></div>');
-  }
-
-  var SIDE_NAV = [
-    { id: 'automod', icon: '🛡️', label: 'автомод' },
-    { id: 'commands', icon: '⌨️', label: 'команды' },
-    { id: 'cooldowns', icon: '⏱️', label: 'кулдауны' },
-    { id: 'logs', icon: '📝', label: 'логи-и-прочее' }
-  ];
-
-  function renderSidebar(guild) {
-    if (!guild) {
-      els.guildList.innerHTML = '<div class="empty">Серверов пока нет</div>';
-      return;
-    }
-    var channels = Array.isArray(guild.channels) ? guild.channels : [];
-    var html = '<div class="side-server"><span class="side-server-name">' + esc(guild.name) + '</span><span class="side-server-caret">⌄</span></div>';
-    html += '<div class="side-section">Панель управления</div>';
-    html += SIDE_NAV.map(function (t) {
-      return '<button class="sc-item' + (activeTab === t.id ? ' active' : '') + '" type="button" data-side-tab="' + t.id + '">' +
-        '<span class="ico">' + t.icon + '</span><span class="sc-name">' + esc(t.label) + '</span></button>';
     }).join('');
-    html += '<div class="side-section">Каналы · ' + channels.length + '</div>';
-    html += '<button class="sc-item' + (selectedScope === 'default' ? ' active' : '') + '" type="button" data-scope-side="default">' +
-      '<span class="ico">🌍</span><span class="sc-name">все-каналы</span></button>';
-    html += channels.map(function (c) {
-      var cid = String(c.id);
-      return '<button class="sc-item' + (selectedScope === cid ? ' active' : '') + '" type="button" data-scope-side="' + esc(cid) + '">' +
-        '<span class="ico">#</span><span class="sc-name">' + esc(c.name) + '</span></button>';
-    }).join('');
-    html += '<div class="side-user"><span class="user-avatar">🛡️</span><div class="user-meta"><span class="user-name">AutoMod</span>' +
-      '<span class="user-tag">' + esc((repoState && repoState.bot && repoState.bot.tag) || 'бот') + '</span></div>' +
-      '<span class="user-status" title="Бот на связи"></span></div>';
-    els.guildList.innerHTML = html;
   }
 
   function tabsHtml() {
@@ -1316,7 +1346,7 @@
       '<section class="card">' +
         '<div class="card-head"><h2>📺 Каналы</h2></div>' +
         '<p class="card-sub">«Все каналы» — правила по умолчанию: они действуют там, где для канала не заданы свои. Нажми на канал, чтобы настроить его отдельно.</p>' +
-        '<div class="cmd-list">' + scopeHtml + '</div>' +
+        '<div class="scope-list">' + scopeHtml + '</div>' +
       '</section>' +
       '<section class="card">' +
         '<div class="card-head"><h2>🧹 Что удалять: ' + esc(scopeTitle) + '</h2>' +
@@ -1379,7 +1409,7 @@
         return '<div class="cd-item' + (val > 0 ? ' modified' : '') + '" data-cd-item="' + esc(c.name) + '">' +
           '<div class="cd-top">' +
             '<span class="ico">' + esc(c.icon) + '</span>' +
-            '<span class="cd-name"><span class="cmd">' + esc(c.icon) + ' ' + esc(c.name) + '</span>' +
+            '<span class="cd-name"><span class="cmd">' + esc(c.name) + '</span>' +
               '<span class="sub">' + esc(c.slash ? '/' + c.name : '') + (c.slash && c.prefix ? ' · ' : '') + (c.prefix ? '!' + c.name : '') + (c.description ? ' — ' + c.description : '') + '</span></span>' +
           '</div>' +
           '<div class="cd-controls">' +
@@ -1471,8 +1501,8 @@
     }
     if (btnCancel) btnCancel.disabled = locked || !dirty;
     els.panel.classList.toggle('panel-locked', locked);
-    els.guildList.classList.toggle('locked', locked);
     if (els.btnRefresh) els.btnRefresh.disabled = locked;
+    els.railGuilds.classList.toggle('locked', locked);
     if (els.tabs) els.tabs.classList.toggle('locked', locked);
 
     if (locked) {
@@ -1494,7 +1524,6 @@
     if (!repoState) {
       els.guildBanner.innerHTML = '';
       els.tabs.innerHTML = '';
-      renderSidebar(null);
       renderGuildList();
       els.panel.innerHTML = '<section class="card">' +
         '<div class="card-head"><h2>Список серверов ещё не готов</h2></div>' +
@@ -1508,7 +1537,6 @@
     if (!guild) {
       els.guildBanner.innerHTML = '';
       els.tabs.innerHTML = '';
-      renderSidebar(null);
       renderGuildList();
       els.panel.innerHTML = '<section class="card">' +
         '<div class="card-head"><h2>Бот пока не на одном сервере</h2></div>' +
@@ -1520,7 +1548,6 @@
     if (!draft) resetDraft();
 
     var channels = Array.isArray(guild.channels) ? guild.channels : [];
-    renderSidebar(guild);
     els.guildBanner.innerHTML = '<div><h1>' + esc(guild.name) + '</h1><div class="sub">Управление ботом на сервере · изменения применяются после нажатия «Сохранить»</div></div>';
     els.tabs.innerHTML = tabsHtml();
 
@@ -1769,28 +1796,6 @@
     renderGuildPanel();
   }
   els.railGuilds.addEventListener('click', onGuildPick);
-  els.guildList.addEventListener('click', function (e) {
-    var btn = e.target.closest ? e.target.closest('[data-side-tab], [data-scope-side]') : null;
-    if (!btn || locked) return;
-    if (btn.dataset.sideTab != null) {
-      if (btn.dataset.sideTab === activeTab) return;
-      activeTab = btn.dataset.sideTab;
-      try { localStorage.setItem(LS_TAB, activeTab); } catch (err) {}
-      playSound('tab');
-      renderGuildPanel();
-      els.panel.scrollTop = 0;
-      return;
-    }
-    var scope = btn.dataset.scopeSide;
-    if (scope == null) return;
-    if (scope === selectedScope && activeTab === 'automod') return;
-    selectedScope = scope;
-    activeTab = 'automod';
-    try { localStorage.setItem(LS_TAB, activeTab); } catch (err) {}
-    playSound('click');
-    renderGuildPanel();
-    els.panel.scrollTop = 0;
-  });
 
   els.btnRefresh.addEventListener('click', function () {
     playSound('click');
@@ -1891,7 +1896,7 @@
   try { var s = localStorage.getItem(LS_SOUND); if (s === '0') soundOn = false; } catch (e) { soundOn = true; }
   try {
     var t0 = localStorage.getItem(LS_TAB);
-    if (t0 && SIDE_NAV.some(function (n) { return n.id === t0; })) activeTab = t0;
+    if (t0 && ['automod', 'commands', 'cooldowns', 'logs'].indexOf(t0) >= 0) activeTab = t0;
   } catch (e) {}
   applySoundUi();
   var saved = null;
