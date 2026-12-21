@@ -82,19 +82,17 @@ DEFAULT_GUILD: dict[str, Any] = {
     "log_channel_id": None,
 }
 
-HI_VARIANTS: tuple[tuple[str, int], ...] = (
-    ("Привет петушара 🐓", 70),
-    ("Дарова", 20),
-    ("Ну привет 🥵", 9),
-    ("Пока.", 1),
+HI_VARIANTS: tuple[str, ...] = (
+    "Привет петушара 🐓",
+    "Дарова",
+    "Ну привет 🥵",
+    "Пока.",
 )
 FORBIDDEN_REPLY = "Ты далбоёб? Ты не видишь как канал называется?"
 
 
 def pick_hi_reply() -> str:
-    texts = [text for text, _ in HI_VARIANTS]
-    weights = [weight for _, weight in HI_VARIANTS]
-    return random.choices(texts, weights=weights, k=1)[0]
+    return random.choice(HI_VARIANTS)
 
 
 def _to_int(value: Any) -> int | None:
@@ -311,6 +309,7 @@ class AutoModBot(commands.Bot):
     def __init__(self) -> None:
         intents = discord.Intents.default()
         intents.message_content = True
+        intents.members = True
         super().__init__(command_prefix="!", intents=intents, help_command=None)
         self.session: aiohttp.ClientSession | None = None
         self.store: GitHubStore | None = None
@@ -643,6 +642,36 @@ async def hi(ctx: commands.Context) -> None:
 @bot.hybrid_command(name="привет", description="Поздороваться")
 async def privet(ctx: commands.Context) -> None:
     await say_hi(ctx)
+
+
+def pick_random_member(guild: discord.Guild) -> discord.Member | None:
+    candidates = [member for member in guild.members if not member.bot]
+    if not candidates:
+        return None
+    return random.choice(candidates)
+
+
+async def say_who(ctx: commands.Context, phrase: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    member = pick_random_member(ctx.guild)
+    if member is None:
+        await ctx.reply("Не нашёл участников на сервере.")
+        return
+    text = phrase.strip()[:1800]
+    answer = f"{member.mention} - {text}" if text else member.mention
+    await ctx.reply(answer)
+
+
+@bot.hybrid_command(name="кто", description="Выбрать случайного участника сервера")
+async def kto(ctx: commands.Context, *, phrase: str = "") -> None:
+    await say_who(ctx, phrase)
+
+
+@bot.hybrid_command(name="who", description="Выбрать случайного участника сервера")
+async def who(ctx: commands.Context, *, phrase: str = "") -> None:
+    await say_who(ctx, phrase)
 
 
 @bot.event
