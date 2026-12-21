@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import asyncio
 import base64
@@ -1287,6 +1287,26 @@ async def random_ru(ctx: commands.Context) -> None:
 async def random_en(ctx: commands.Context) -> None:
     await say_random_answer(ctx)
 
+async def say_probability(ctx: commands.Context, phrase: str = "") -> None:
+    text = phrase.strip()[:1800]
+    if not text:
+        await ctx.reply("Напиши фразу: !вероятность что выйдет дождь")
+        return
+    percent = random.randint(1, 100)
+    await ctx.reply(f"Вероятность ({text}) - {percent}%")
+
+
+@bot.hybrid_command(name="вероятность", description="Случайная вероятность 1-100% для фразы")
+@app_commands.describe(phrase="Фраза, для которой нужна вероятность")
+async def veroyatnost(ctx: commands.Context, *, phrase: str = "") -> None:
+    await say_probability(ctx, phrase)
+
+
+@bot.hybrid_command(name="probability", description="Случайная вероятность 1-100% для фразы")
+@app_commands.describe(phrase="Фраза, для которой нужна вероятность")
+async def probability(ctx: commands.Context, *, phrase: str = "") -> None:
+    await say_probability(ctx, phrase)
+
 
 @bot.event
 async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
@@ -1310,3 +1330,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
