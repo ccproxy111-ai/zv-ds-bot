@@ -77,6 +77,7 @@ DEFAULT_GUILD: dict[str, Any] = {
 }
 
 HI_MESSAGE = "Привет петушара 🐓"
+FORBIDDEN_REPLY = "Ты далбоёб? Ты не видишь как канал называется?"
 
 
 def _to_int(value: Any) -> int | None:
@@ -471,12 +472,23 @@ async def on_message(message: discord.Message) -> None:
         deleted = False
         log.exception("Ошибка при удалении сообщения")
 
+    if deleted:
+        await notify_author(message, reasons)
     await log_deletion(message, reasons, deleted)
+
+
+async def notify_author(message: discord.Message, reasons: list[str]) -> None:
+    try:
+        await message.author.send(FORBIDDEN_REPLY)
+    except discord.Forbidden:
+        log.info("Не удалось отправить ЛС автору %s (закрыты ЛС)", message.author.id)
+    except discord.HTTPException:
+        log.exception("Не удалось отправить ЛС автору %s", message.author.id)
 
 
 @bot.hybrid_command(name="hi", description="Поздороваться")
 async def hi(ctx: commands.Context) -> None:
-    await ctx.send(HI_MESSAGE)
+    await ctx.reply(HI_MESSAGE)
 
 
 @bot.event
