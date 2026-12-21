@@ -733,6 +733,134 @@ async def ya(ctx: commands.Context, *, phrase: str = "") -> None:
     await say_im(ctx, phrase)
 
 
+QUOTE_SCAN_LIMIT = 300
+
+
+def normalize_member_query(query: str) -> str:
+    text = query.strip()
+    match = re.fullmatch(r"<@!?(\d+)>", text)
+    if match:
+        return match.group(1)
+    return text.lstrip("@").strip()
+
+
+def resolve_member_by_query(guild: discord.Guild, query: str) -> discord.Member | None:
+    raw = query.strip()
+    mention = re.fullmatch(r"<@!?(\d+)>", raw)
+    if mention:
+        member = guild.get_member(int(mention.group(1)))
+        if member is not None:
+            return member
+    name = normalize_member_query(raw).casefold()
+    if not name:
+        return None
+    for member in guild.members:
+        if member.bot:
+            continue
+        names = {
+            member.name.casefold(),
+            member.display_name.casefold(),
+            str(member).casefold(),
+        }
+        if name in names:
+            return member
+    return None
+
+
+def quote_channels(guild: discord.Guild) -> list[discord.TextChannel]:
+    me = guild.me
+    if me is None:
+        return []
+    channels = []
+    for channel in guild.text_channels:
+        perms = channel.permissions_for(me)
+        if perms.read_messages and perms.read_message_history:
+            channels.append(channel)
+    return channels
+
+
+async def collect_quote_messages(
+    guild: discord.Guild,
+    author: discord.Member | None = None,
+    limit: int = QUOTE_SCAN_LIMIT,
+) -> list[tuple[int, datetime, str]]:
+    channels = quote_channels(guild)
+    prefix = bot.command_prefix
+
+    async def scan(channel: discord.TextChannel) -> list[tuple[int, datetime, str]]:
+        found: list[tuple[int, datetime, str]] = []
+        try:
+            async for message in channel.history(limit=limit):
+                if message.author.bot:
+                    continue
+                if author is not None and message.author.id != author.id:
+                    continue
+                content = (message.content or "").strip()
+                if not content or content.startswith(prefix):
+                    continue
+                found.append((message.author.id, message.created_at, content))
+        except discord.Forbidden:
+            return []
+        except discord.HTTPException:
+            log.exception("Не удалось прочитать историю #%s", channel.name)
+            return []
+        return found
+
+    parts = await asyncio.gather(*(scan(channel) for channel in channels))
+    return [item for part in parts for item in part]
+
+
+def format_quote(author_id: int, created_at: datetime, content: str) -> str:
+    date_text = created_at.strftime("%d.%m.%Y")
+    return f"{date_text} <@{author_id}> - {content}"
+
+
+async def say_quote(ctx: commands.Context, who: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    guild: discord.Guild = ctx.guild
+    target: discord.Member | None = None
+    query = normalize_member_query(who)
+    if query:
+        target = resolve_member_by_query(guild, who)
+        if target is None:
+            await ctx.reply(f"Не нашёл участника «{query[:100]}» на сервере.")
+            return
+    if not quote_channels(guild):
+        await ctx.reply("У бота нет доступа к чтению сообщений на сервере.")
+        return
+    await ctx.defer()
+    try:
+        quotes = await collect_quote_messages(guild, target)
+        if not quotes and target is not None:
+            quotes = await collect_quote_messages(guild, target, limit=QUOTE_SCAN_LIMIT * 5)
+    except Exception:
+        log.exception("Ошибка сбора цитат")
+        await ctx.send("Не получилось собрать цитаты, попробуй позже.")
+        return
+    if not quotes:
+        if target is not None:
+            await ctx.send(f"У участника {target.mention} не нашлось цитат.")
+        else:
+            await ctx.send("Цитат пока нет.")
+        return
+    author_id, created_at, content = random.choice(quotes)
+    await ctx.send(format_quote(author_id, created_at, content)[:2000])
+
+
+@bot.hybrid_command(name="цитата", description="Случайная цитата с сервера")
+@app_commands.describe(who="Ник или @упоминание участника (необязательно)")
+async def citata(ctx: commands.Context, *, who: str = "") -> None:
+    await say_quote(ctx, who)
+
+
+@bot.hybrid_command(name="quote", description="Случайная цитата с сервера")
+@app_commands.describe(who="Ник или @упоминание участника (необязательно)")
+async def quote(ctx: commands.Context, *, who: str = "") -> None:
+    await say_quote(ctx, who)
+
+
 @bot.event
 async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
     log.error("Ошибка в команде %s: %s", getattr(ctx, "command", None), error)
