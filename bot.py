@@ -30,7 +30,7 @@ SETTINGS_PATH = os.getenv("SETTINGS_PATH", "settings.json").strip() or "settings
 STATE_PATH = os.getenv("STATE_PATH", "state.json").strip() or "state.json"
 REMOTE = bool(GITHUB_TOKEN and "/" in GITHUB_REPO)
 
-CONFIG_SYNC_SECONDS = 20
+CONFIG_SYNC_SECONDS = 10
 STATE_PUBLISH_SECONDS = 60
 
 IMAGE_EXTS = {
@@ -346,6 +346,10 @@ async def sync_config_once() -> None:
     _replace_config(data)
     bot.last_settings_sha = sha
     log.info("Настройки обновлены из репозитория (серверов в конфиге: %d)", len(CONFIG))
+    try:
+        await publish_state_once()
+    except Exception:
+        log.exception("Не удалось опубликовать подтверждение применения настроек")
 
 
 @tasks.loop(seconds=CONFIG_SYNC_SECONDS)
@@ -372,6 +376,7 @@ def build_state_core() -> dict[str, Any]:
     return {
         "bot": {"id": str(user.id) if user else None, "tag": str(user) if user else None},
         "guilds": guilds,
+        "settings_sha": bot.last_settings_sha,
     }
 
 

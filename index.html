@@ -95,15 +95,16 @@
     font: inherit;
     font-weight: 600;
     cursor: pointer;
-    transition: background .12s, border-color .12s;
+    transition: background .12s, border-color .12s, opacity .12s;
   }
   .btn:hover { background: #262b37; }
-  .btn:disabled { opacity: .6; cursor: default; }
+  .btn:disabled { opacity: .5; cursor: default; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn.primary:hover { background: var(--accent-hover); }
   .btn.ghost { background: transparent; }
   .btn.ghost:hover { background: var(--panel-2); }
   .btn.small { padding: 5px 11px; font-size: 13px; border-radius: 8px; }
+  .btn.primary.small { padding: 6px 14px; }
 
   .setup { max-width: 600px; margin: 18px auto 0; }
   .field { margin-bottom: 14px; }
@@ -170,12 +171,16 @@
   .guild-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px; }
   .empty { color: var(--muted); padding: 10px 6px; font-size: 14px; }
 
-  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-  .panel-head h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .panel-head h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; flex: 1 1 200px; min-width: 0; }
+  .head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
   .save-status { font-size: 13px; color: var(--muted); white-space: nowrap; }
   .save-status.saving, .save-status.pending { color: var(--orange); }
   .save-status.saved { color: var(--green); }
-  .save-status.error { color: #ff8a8d; white-space: normal; text-align: right; }
+  .save-status.error { color: #ff8a8d; white-space: normal; text-align: right; max-width: 420px; }
 
   .hint-bar {
     background: rgba(88, 101, 242, .12);
@@ -212,7 +217,7 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
-    transition: background .12s, border-color .12s;
+    transition: background .12s, border-color .12s, opacity .12s;
   }
   .scope-item:hover { background: #262b37; }
   .scope-item.active { background: rgba(88, 101, 242, .18); border-color: rgba(88, 101, 242, .65); }
@@ -240,6 +245,7 @@
     padding: 10px 0;
     border-top: 1px solid var(--border);
     cursor: pointer;
+    transition: opacity .12s;
   }
   .row:first-of-type { border-top: none; }
   .row-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -281,6 +287,13 @@
   }
   .switch:checked { background: var(--green); }
   .switch:checked::after { transform: translateX(20px); }
+  .locked .row:not(.no-lock) { pointer-events: none; }
+  .locked .scope-item:not(.no-lock) { pointer-events: none; }
+  .panel-locked .scope-item,
+  .panel-locked .row,
+  .panel-locked select,
+  .panel-locked .card .btn { pointer-events: none; opacity: .55; }
+  #guildList.locked .guild-item { pointer-events: none; opacity: .55; }
 
   .warn {
     margin-top: 10px;
@@ -299,7 +312,8 @@
     #guildList { flex-direction: row; overflow-x: auto; }
     .guild-item { flex: none; width: auto; max-width: 200px; }
     .guild-name { max-width: 130px; }
-    .panel-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+    .head-actions { justify-content: flex-start; }
+    .panel-head h1 { flex-basis: 100%; }
   }
 </style>
 </head>
@@ -372,6 +386,7 @@
 (function () {
   'use strict';
 
+  var APPLY_MAX_SECONDS = 12;
   var RULE_KEYS = ['delete_images', 'delete_videos', 'delete_gifs', 'delete_music', 'delete_files', 'delete_stickers', 'delete_links', 'delete_text'];
   var RULE_DEFAULTS = {
     delete_images: true,
@@ -410,9 +425,17 @@
   var selectedGuildId = null;
   var selectedScope = 'default';
   var draft = null;
+
   var dirty = false;
-  var saveTimer = null;
-  var saveChain = Promise.resolve();
+  var errorText = '';
+  var saveNoticeType = '';
+
+  var locked = false;
+  var lockRemain = 0;
+  var pendingSha = null;
+  var pendingGuild = null;
+  var lockInterval = null;
+  var pollTimer = null;
 
   var els = {
     setupView: $('#setupView'),
@@ -519,11 +542,15 @@
         selectedGuildId = guilds.length ? guilds[0].id : null;
       }
       resetDraft();
+      dirty = false;
+      errorText = '';
+      saveNoticeType = '';
       renderApp();
     });
   }
 
   function tryConnect(repo, branch, token) {
+    stopApplyWait();
     conn = { repo: repo, branch: branch || 'main', token: token };
     return fetch('https://api.github.com/repos/' + conn.repo, { headers: ghHeaders() }).then(function (res) {
       if (res.status === 401) throw new Error('GitHub не принял токен (401). Проверь, что скопировал его целиком.');
@@ -624,11 +651,74 @@
     mutator(scopeRules());
   }
 
+  // ---------- apply wait (таймер до подтверждения от бота) ----------
+  function stopApplyWait() {
+    if (lockInterval) { clearInterval(lockInterval); lockInterval = null; }
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    locked = false;
+    lockRemain = 0;
+    pendingSha = null;
+    pendingGuild = null;
+  }
+
+  function startApplyWait(sha, gid) {
+    if (lockInterval) { clearInterval(lockInterval); lockInterval = null; }
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    pendingSha = sha;
+    pendingGuild = gid;
+    locked = true;
+    lockRemain = APPLY_MAX_SECONDS;
+    saveNoticeType = '';
+    updateSaveUi();
+    lockInterval = setInterval(function () {
+      lockRemain = Math.max(0, lockRemain - 1);
+      if (lockRemain <= 0) {
+        clearInterval(lockInterval);
+        lockInterval = null;
+        locked = false;
+        if (!dirty) saveNoticeType = 'timeout';
+      }
+      updateSaveUi();
+    }, 1000);
+    pollApplied();
+    pollTimer = setInterval(pollApplied, 2000);
+  }
+
+  function pollApplied() {
+    if (!pendingSha || !conn) return;
+    var wantSha = pendingSha;
+    getFile('state.json').then(function (sr) {
+      if (pendingSha !== wantSha) return;
+      var st = parseJsonSafe(sr.text, null);
+      if (!st || st.settings_sha !== wantSha) return;
+      var gid = pendingGuild;
+      if (lockInterval) { clearInterval(lockInterval); lockInterval = null; }
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      pendingSha = null;
+      pendingGuild = null;
+      locked = false;
+      lockRemain = 0;
+      repoState = st;
+      renderBotInfo();
+      if (gid === selectedGuildId && !dirty) saveNoticeType = 'saved';
+      updateSaveUi();
+    }).catch(function () {});
+  }
+
   // ---------- rendering ----------
   function fmtDate(iso) {
     var d = new Date(iso);
     if (isNaN(d.getTime())) return '';
     return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderBotInfo() {
+    var bot = repoState && repoState.bot;
+    if (bot && bot.tag) {
+      els.botInfo.textContent = 'Бот ' + bot.tag + (repoState.updated_at ? ' · список обновлён ' + fmtDate(repoState.updated_at) : '');
+    } else {
+      els.botInfo.textContent = 'панель управления ботом';
+    }
   }
 
   function renderApp() {
@@ -637,12 +727,7 @@
     els.btnSetup.hidden = false;
     els.connStatus.hidden = false;
     els.connStatus.textContent = conn.repo;
-    var bot = repoState && repoState.bot;
-    if (bot && bot.tag) {
-      els.botInfo.textContent = 'Бот ' + bot.tag + (repoState.updated_at ? ' · список обновлён ' + fmtDate(repoState.updated_at) : '');
-    } else {
-      els.botInfo.textContent = 'панель управления ботом';
-    }
+    renderBotInfo();
     renderGuildList();
     renderGuildPanel();
   }
@@ -677,6 +762,45 @@
     if (!warn) return;
     var box = $('input[data-key="delete_text"]', els.panel);
     warn.hidden = !(box && box.checked);
+  }
+
+  function setSaveStatus(state, text) {
+    var el = $('#saveStatus', els.panel);
+    if (!el) return;
+    el.className = 'save-status' + (state ? ' ' + state : '');
+    el.textContent = text || '';
+  }
+
+  function updateSaveUi() {
+    var btnSave = $('#btnSave', els.panel);
+    var btnCancel = $('#btnCancel', els.panel);
+    if (btnSave) {
+      if (locked) {
+        btnSave.disabled = true;
+        btnSave.textContent = '⏳ Применяется… ' + lockRemain + ' с';
+      } else {
+        btnSave.disabled = !dirty;
+        btnSave.textContent = '💾 Сохранить';
+      }
+    }
+    if (btnCancel) btnCancel.disabled = locked || !dirty;
+    els.panel.classList.toggle('panel-locked', locked);
+    els.guildList.classList.toggle('locked', locked);
+    if (els.btnRefresh) els.btnRefresh.disabled = locked;
+
+    if (locked) {
+      setSaveStatus('pending', '⏳ Бот применяет изменения…');
+    } else if (errorText) {
+      setSaveStatus('error', errorText);
+    } else if (dirty) {
+      setSaveStatus('pending', 'Есть несохранённые изменения');
+    } else if (saveNoticeType === 'saved') {
+      setSaveStatus('saved', '✅ Применено ботом');
+    } else if (saveNoticeType === 'timeout') {
+      setSaveStatus('pending', '⏳ Бот ещё не применил — проверь, что он запущен');
+    } else {
+      setSaveStatus('', '');
+    }
   }
 
   function renderGuildPanel() {
@@ -745,8 +869,14 @@
     }).join('');
 
     els.panel.innerHTML =
-      '<div class="panel-head"><h1>' + esc(guild.name) + '</h1><div class="save-status" id="saveStatus"></div></div>' +
-      '<div class="hint-bar">✨ Выбери канал и настрой, что в нём удалять — у каждого канала свой набор правил. Изменения сохраняются сами и применяются ботом в течение 20 секунд. Правила действуют для всех участников, включая администраторов.</div>' +
+      '<div class="panel-head"><h1>' + esc(guild.name) + '</h1>' +
+        '<div class="head-actions">' +
+          '<div class="save-status" id="saveStatus"></div>' +
+          '<button type="button" class="btn small ghost" id="btnCancel" data-act="cancel">↩️ Отменить</button>' +
+          '<button type="button" class="btn primary small" id="btnSave" data-act="save">💾 Сохранить</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="hint-bar">✨ Выбери канал и настрой, что в нём удалять — у каждого канала свой набор правил. Изменения вступят в силу только после нажатия «💾 Сохранить»; затем на кнопке идёт таймер, пока бот не применит правила. Правила действуют для всех участников, включая администраторов.</div>' +
 
       '<section class="card">' +
         '<div class="card-head"><h2>📺 Каналы</h2></div>' +
@@ -777,46 +907,22 @@
       '</section>';
 
     updateRulesUi();
+    updateSaveUi();
   }
 
   // ---------- saving ----------
-  function setSaveStatus(state, text) {
-    var el = $('#saveStatus', els.panel);
-    if (!el) return;
-    el.className = 'save-status' + (state ? ' ' + state : '');
-    el.textContent = text || '';
-  }
-
-  function scheduleSave() {
-    dirty = true;
-    setSaveStatus('pending', 'Есть несохранённые изменения…');
-    clearTimeout(saveTimer);
+  function saveNow() {
+    if (!conn || !selectedGuildId || !draft || locked) return;
     var gid = selectedGuildId;
-    saveTimer = setTimeout(function () { enqueueSave(gid); }, 600);
-  }
-
-  function enqueueSave(gid) {
-    saveChain = saveChain.then(function () { return doSave(gid); }).catch(function () {});
-    return saveChain;
-  }
-
-  function flushSave() {
-    clearTimeout(saveTimer);
-    if (dirty && selectedGuildId) {
-      dirty = false;
-      return enqueueSave(selectedGuildId);
-    }
-    return saveChain;
-  }
-
-  function doSave(gid) {
-    if (!conn || !gid) return Promise.resolve();
-    if (gid === selectedGuildId && draft) {
-      settings[gid] = cfgToStored(draft);
-      setSaveStatus('saving', 'Сохранение…');
-    }
+    settings[gid] = cfgToStored(draft);
+    locked = true;
+    lockRemain = APPLY_MAX_SECONDS;
+    errorText = '';
+    saveNoticeType = '';
+    pendingSha = null;
+    updateSaveUi();
     var text = JSON.stringify(settings, null, 2) + '\n';
-    return putFile('settings.json', text, 'Обновление настроек бота', settingsSha).then(function (res) {
+    putFile('settings.json', text, 'Обновление настроек бота', settingsSha).then(function (res) {
       if (!res.conflict) return res;
       return getFile('settings.json').then(function (fresh) {
         settingsSha = fresh.sha;
@@ -826,45 +932,46 @@
         settings = Object.assign({}, remote);
         if (mine) settings[gid] = mine;
         return putFile('settings.json', JSON.stringify(settings, null, 2) + '\n', 'Обновление настроек бота', settingsSha).then(function (res2) {
-          if (res2.conflict) throw new Error('файл настроек одновременно изменён, попробуй сохранить ещё раз');
+          if (res2.conflict) throw new Error('файл настроек одновременно изменён — попробуй ещё раз');
           return res2;
         });
       });
     }).then(function (res) {
       if (res.sha) settingsSha = res.sha;
-      if (gid === selectedGuildId) {
-        dirty = false;
-        setSaveStatus('saved', 'Сохранено');
-        setTimeout(function () {
-          var el = $('#saveStatus', els.panel);
-          if (el && el.textContent === 'Сохранено') setSaveStatus('', '');
-        }, 2500);
-      }
+      dirty = false;
+      startApplyWait(settingsSha, gid);
     }).catch(function (err) {
-      dirty = true;
-      if (gid === selectedGuildId) setSaveStatus('error', 'Не сохранено: ' + (err && err.message ? err.message : err));
+      locked = false;
+      lockRemain = 0;
+      errorText = 'Не сохранено: ' + (err && err.message ? err.message : err);
+      updateSaveUi();
     });
   }
 
   // ---------- events ----------
   els.panel.addEventListener('change', function (e) {
     var t = e.target;
-    if (!t.matches || !draft) return;
+    if (!t.matches || !draft || locked) return;
     if (t.matches('input[data-key]')) {
       var key = t.dataset.key;
       var val = t.checked;
       applyRulesChange(function (r) { r[key] = val; });
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
       renderGuildPanel();
-      scheduleSave();
     } else if (t.matches('#logChannel')) {
       draft.log_channel_id = t.value ? String(t.value) : null;
-      scheduleSave();
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      updateSaveUi();
     }
   });
 
   els.panel.addEventListener('click', function (e) {
     var btn = e.target.closest ? e.target.closest('[data-act], [data-scope]') : null;
-    if (!btn) return;
+    if (!btn || locked) return;
     if (btn.dataset.scope != null) {
       if (btn.dataset.scope === selectedScope) return;
       selectedScope = btn.dataset.scope;
@@ -872,20 +979,33 @@
       return;
     }
     var act = btn.dataset.act;
-    if (act === 'rules-all' || act === 'rules-none') {
+    if (act === 'save') {
+      saveNow();
+    } else if (act === 'cancel') {
+      if (!dirty) return;
+      resetDraft();
+      dirty = false;
+      errorText = '';
+      saveNoticeType = '';
+      renderGuildPanel();
+    } else if (act === 'rules-all' || act === 'rules-none') {
       if (!draft) return;
       var value = act === 'rules-all';
       applyRulesChange(function (r) { RULE_KEYS.forEach(function (k) { r[k] = value; }); });
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
       renderGuildPanel();
-      scheduleSave();
     } else if (act === 'scope-reset') {
       if (draft && selectedScope !== 'default') {
         delete draft.channels[selectedScope];
+        dirty = true;
+        errorText = '';
+        saveNoticeType = '';
         renderGuildPanel();
-        scheduleSave();
       }
     } else if (act === 'reload') {
-      flushSave().then(reloadAll).catch(showReloadError);
+      refreshAll();
     }
   });
 
@@ -893,21 +1013,29 @@
     alert('Не удалось обновить: ' + (err && err.message ? err.message : err));
   }
 
+  function refreshAll() {
+    if (locked) return;
+    if (dirty && !window.confirm('Есть несохранённые изменения. Обновить и потерять их?')) return;
+    reloadAll().catch(showReloadError);
+  }
+
   els.guildList.addEventListener('click', function (e) {
     var btn = e.target.closest ? e.target.closest('[data-guild]') : null;
-    if (!btn) return;
+    if (!btn || locked) return;
     var id = btn.dataset.guild;
     if (id === selectedGuildId) return;
-    flushSave().then(function () {
-      selectedGuildId = id;
-      resetDraft();
-      renderGuildList();
-      renderGuildPanel();
-    });
+    if (dirty && !window.confirm('Есть несохранённые изменения. Перейти на другой сервер без сохранения?')) return;
+    selectedGuildId = id;
+    resetDraft();
+    dirty = false;
+    errorText = '';
+    saveNoticeType = '';
+    renderGuildList();
+    renderGuildPanel();
   });
 
   els.btnRefresh.addEventListener('click', function () {
-    flushSave().then(reloadAll).catch(showReloadError);
+    refreshAll();
   });
 
   function showSetup(prefill) {
@@ -945,6 +1073,7 @@
 
   els.btnDisconnect.addEventListener('click', function () {
     localStorage.removeItem(LS_KEY);
+    stopApplyWait();
     conn = null;
     repoState = null;
     settings = {};
@@ -953,6 +1082,8 @@
     draft = null;
     selectedScope = 'default';
     dirty = false;
+    errorText = '';
+    saveNoticeType = '';
     showSetup({ repo: guessRepo() });
   });
 
