@@ -30,8 +30,9 @@ SETTINGS_PATH = os.getenv("SETTINGS_PATH", "settings.json").strip() or "settings
 STATE_PATH = os.getenv("STATE_PATH", "state.json").strip() or "state.json"
 REMOTE = bool(GITHUB_TOKEN and "/" in GITHUB_REPO)
 
-CONFIG_SYNC_SECONDS = 10
+CONFIG_SYNC_SECONDS = 5
 STATE_PUBLISH_SECONDS = 60
+NOTICE_DELETE_AFTER = 5.0
 
 IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".webp", ".bmp",
@@ -190,23 +191,30 @@ def attachment_kind(attachment: discord.Attachment) -> str:
 
 def moderation_reasons(message: discord.Message, rules: dict[str, Any]) -> list[str]:
     reasons: list[str] = []
-    kinds = {attachment_kind(a) for a in message.attachments}
-    if rules.get("delete_images") and "image" in kinds:
-        reasons.append("фото")
-    if rules.get("delete_videos") and "video" in kinds:
-        reasons.append("видео")
-    if rules.get("delete_gifs") and "gif" in kinds:
-        reasons.append("гифка")
-    if rules.get("delete_music") and "audio" in kinds:
-        reasons.append("музыка")
-    if rules.get("delete_files") and "file" in kinds:
-        reasons.append("файл")
+    if message.attachments and (
+        rules.get("delete_images")
+        or rules.get("delete_videos")
+        or rules.get("delete_gifs")
+        or rules.get("delete_music")
+        or rules.get("delete_files")
+    ):
+        kinds = {attachment_kind(a) for a in message.attachments}
+        if rules.get("delete_images") and "image" in kinds:
+            reasons.append("фото")
+        if rules.get("delete_videos") and "video" in kinds:
+            reasons.append("видео")
+        if rules.get("delete_gifs") and "gif" in kinds:
+            reasons.append("гифка")
+        if rules.get("delete_music") and "audio" in kinds:
+            reasons.append("музыка")
+        if rules.get("delete_files") and "file" in kinds:
+            reasons.append("файл")
     if rules.get("delete_stickers") and getattr(message, "stickers", None):
         reasons.append("стикер")
     content = message.content or ""
     if rules.get("delete_links") and content and LINK_RE.search(content):
         reasons.append("ссылка")
-    if rules.get("delete_text") and content.strip():
+    if rules.get("delete_text") and content and content.strip():
         reasons.append("текст")
     return reasons
 
@@ -239,21 +247,27 @@ class GitHubStore:
     def _url(self, path: str) -> str:
         return f"{self.API}/repos/{self.repo}/contents/{path}"
 
-    async def get_file(self, path: str) -> tuple[str | None, str | None]:
+    async def get_file(
+        self, path: str, etag: str | None = None
+    ) -> tuple[str | None, str | None, str | None, bool]:
+        headers = self.headers if not etag else {**self.headers, "If-None-Match": etag}
         async with self.session.get(
             self._url(path),
             params={"ref": self.branch},
-            headers=self.headers,
+            headers=headers,
             timeout=self.TIMEOUT,
         ) as resp:
+            if resp.status == 304:
+                return None, None, etag, True
             if resp.status == 404:
-                return None, None
+                return None, None, None, False
             if resp.status >= 400:
                 body = await resp.text()
                 raise RuntimeError(f"GET {path}: HTTP {resp.status} {body[:200]}")
             data = await resp.json()
+            new_etag = resp.headers.get("ETag")
         content = base64.b64decode(data.get("content") or "").decode("utf-8", errors="replace")
-        return content, data.get("sha")
+        return content, data.get("sha"), new_etag, False
 
     async def put_file(self, path: str, text: str, message: str, sha: str | None = None) -> bool:
         body: dict[str, Any] = {
@@ -285,6 +299,7 @@ class AutoModBot(commands.Bot):
         self.session: aiohttp.ClientSession | None = None
         self.store: GitHubStore | None = None
         self.last_settings_sha: str | None = None
+        self.settings_etag: str | None = None
         self.last_state_core: str | None = None
 
     async def setup_hook(self) -> None:
@@ -332,8 +347,10 @@ bot = AutoModBot()
 async def sync_config_once() -> None:
     if bot.store is None:
         return
-    text, sha = await bot.store.get_file(SETTINGS_PATH)
-    if sha is None:
+    text, sha, etag, not_modified = await bot.store.get_file(SETTINGS_PATH, bot.settings_etag)
+    if etag:
+        bot.settings_etag = etag
+    if not_modified or sha is None:
         return
     if sha == bot.last_settings_sha:
         return
@@ -390,7 +407,7 @@ async def publish_state_once() -> None:
         return
     payload = {"updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **core}
     text = json.dumps(payload, ensure_ascii=False, indent=2)
-    current_text, sha = await bot.store.get_file(STATE_PATH)
+    current_text, sha, _etag, _not_modified = await bot.store.get_file(STATE_PATH)
     if current_text == text:
         bot.last_state_core = core_text
         return
@@ -445,13 +462,15 @@ async def on_message(message: discord.Message) -> None:
     if message.guild is None or message.author.bot:
         return
 
-    ctx = await bot.get_context(message)
-    if ctx.valid:
-        await bot.invoke(ctx)
-        return
+    if message.content.startswith(bot.command_prefix):
+        ctx = await bot.get_context(message)
+        if ctx.valid:
+            await bot.invoke(ctx)
+            return
 
-    cfg = guild_config(message.guild.id)
-    rules = rules_for_channel(cfg, message.channel)
+    rules = rules_for_channel(guild_config(message.guild.id), message.channel)
+    if not any(rules.values()):
+        return
     reasons = moderation_reasons(message, rules)
     if not reasons:
         return
@@ -473,17 +492,27 @@ async def on_message(message: discord.Message) -> None:
         log.exception("Ошибка при удалении сообщения")
 
     if deleted:
-        await notify_author(message, reasons)
+        await notify_author(message)
     await log_deletion(message, reasons, deleted)
 
 
-async def notify_author(message: discord.Message, reasons: list[str]) -> None:
+async def notify_author(message: discord.Message) -> None:
+    channel = message.channel
+    if not hasattr(channel, "send"):
+        return
     try:
-        await message.author.send(FORBIDDEN_REPLY)
+        await channel.send(
+            FORBIDDEN_REPLY,
+            allowed_mentions=discord.AllowedMentions(users=[message.author], replied_user=False),
+            delete_after=NOTICE_DELETE_AFTER,
+        )
     except discord.Forbidden:
-        log.info("Не удалось отправить ЛС автору %s (закрыты ЛС)", message.author.id)
+        log.warning(
+            "Нет права писать в канал #%s (уведомление автору не отправлено)",
+            getattr(channel, "name", channel.id),
+        )
     except discord.HTTPException:
-        log.exception("Не удалось отправить ЛС автору %s", message.author.id)
+        log.exception("Не удалось отправить уведомление в #%s", getattr(channel, "name", channel.id))
 
 
 @bot.hybrid_command(name="hi", description="Поздороваться")
