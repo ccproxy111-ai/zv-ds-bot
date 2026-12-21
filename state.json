@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-21T15:55:59+00:00",
+  "updated_at": "2026-12-21T16:15:19+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -65,6 +65,56 @@
           "category": "Админка"
         }
       ]
+    }
+  ],
+  "commands": [
+    {
+      "name": "hi",
+      "description": "Поздороваться",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "im",
+      "description": "Случайный процент",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "quote",
+      "description": "Случайная цитата с сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "who",
+      "description": "Выбрать случайного участника сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "кто",
+      "description": "Выбрать случайного участника сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "привет",
+      "description": "Поздороваться",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "цитата",
+      "description": "Случайная цитата с сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "я",
+      "description": "Случайный процент",
+      "prefix": true,
+      "slash": true
     }
   ],
   "settings_sha": "e3691e14dd5c4d7d22dd36afc3ce926b056fb6f2"
