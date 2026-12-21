@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-21T16:46:56+00:00",
+  "updated_at": "2026-12-21T17:08:53+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -81,8 +81,20 @@
       "slash": true
     },
     {
+      "name": "prediction",
+      "description": "Случайное предсказание",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "quote",
       "description": "Случайная цитата с сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "random",
+      "description": "Случайный ответ: да или нет",
       "prefix": true,
       "slash": true
     },
@@ -99,8 +111,20 @@
       "slash": true
     },
     {
+      "name": "предсказание",
+      "description": "Случайное предсказание",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "привет",
       "description": "Поздороваться",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "рандом",
+      "description": "Случайный ответ: да или нет",
       "prefix": true,
       "slash": true
     },
