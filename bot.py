@@ -7,9 +7,10 @@ import logging
 import os
 import random
 import re
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import aiohttp
 import discord
@@ -734,6 +735,17 @@ async def ya(ctx: commands.Context, *, phrase: str = "") -> None:
 
 
 QUOTE_SCAN_LIMIT = 300
+QUOTE_DEEP_SCAN_LIMIT = 1500
+QUOTE_RECENT_LIMIT = 400
+QUOTE_CACHE_TTL = 120.0
+
+
+class QuoteEntry(NamedTuple):
+    message_id: int
+    author_id: int
+    author_login: str
+    created_at: datetime
+    content: str
 
 
 def normalize_member_query(query: str) -> str:
@@ -779,40 +791,109 @@ def quote_channels(guild: discord.Guild) -> list[discord.TextChannel]:
     return channels
 
 
-async def collect_quote_messages(
-    guild: discord.Guild,
-    author: discord.Member | None = None,
-    limit: int = QUOTE_SCAN_LIMIT,
-) -> list[tuple[int, datetime, str]]:
-    channels = quote_channels(guild)
-    prefix = bot.command_prefix
+class QuotePool:
+    def __init__(self) -> None:
+        self.items: list[QuoteEntry] = []
+        self.fetched_at = 0.0
 
-    async def scan(channel: discord.TextChannel) -> list[tuple[int, datetime, str]]:
-        found: list[tuple[int, datetime, str]] = []
+
+QUOTE_POOLS: dict[tuple[Any, ...], QuotePool] = {}
+QUOTE_RECENT: dict[tuple[Any, ...], deque[int]] = {}
+QUOTE_LOCKS: dict[tuple[Any, ...], asyncio.Lock] = {}
+
+
+def is_quote_message(message: discord.Message) -> bool:
+    if message.author.bot:
+        return False
+    if message.type not in (discord.MessageType.default, discord.MessageType.reply):
+        return False
+    content = (message.content or "").strip()
+    return bool(content) and not content.startswith(bot.command_prefix)
+
+
+def quote_from_message(message: discord.Message) -> QuoteEntry:
+    content = (message.content or "").strip()
+    return QuoteEntry(message.id, message.author.id, message.author.name.casefold(), message.created_at, content)
+
+
+async def fetch_quote_entries(
+    guild: discord.Guild,
+    target: discord.Member | None,
+    limit: int,
+) -> list[QuoteEntry]:
+    channels = quote_channels(guild)
+
+    async def scan(channel: discord.TextChannel) -> list[QuoteEntry]:
+        found: list[QuoteEntry] = []
         try:
             async for message in channel.history(limit=limit):
-                if message.author.bot:
+                if target is not None and message.author.id != target.id:
                     continue
-                if author is not None and message.author.id != author.id:
-                    continue
-                content = (message.content or "").strip()
-                if not content or content.startswith(prefix):
-                    continue
-                found.append((message.author.id, message.created_at, content))
-        except discord.Forbidden:
-            return []
-        except discord.HTTPException:
-            log.exception("Не удалось прочитать историю #%s", channel.name)
+                if is_quote_message(message):
+                    found.append(quote_from_message(message))
+        except (discord.Forbidden, discord.HTTPException):
             return []
         return found
 
     parts = await asyncio.gather(*(scan(channel) for channel in channels))
-    return [item for part in parts for item in part]
+    return [entry for part in parts for entry in part]
 
 
-def format_quote(author_id: int, created_at: datetime, content: str) -> str:
-    date_text = created_at.strftime("%d.%m.%Y")
-    return f"{date_text} <@{author_id}> - {content}"
+async def quote_entries(guild: discord.Guild, target: discord.Member | None) -> list[QuoteEntry]:
+    key: tuple[Any, ...] = (guild.id, target.id if target is not None else None)
+    now = asyncio.get_running_loop().time()
+    pool = QUOTE_POOLS.get(key)
+    if pool is not None and now - pool.fetched_at < QUOTE_CACHE_TTL:
+        return pool.items
+    lock = QUOTE_LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        now = asyncio.get_running_loop().time()
+        pool = QUOTE_POOLS.get(key)
+        if pool is not None and now - pool.fetched_at < QUOTE_CACHE_TTL:
+            return pool.items
+        entries = await fetch_quote_entries(guild, target, QUOTE_SCAN_LIMIT)
+        if not entries and target is not None:
+            entries = await fetch_quote_entries(guild, target, QUOTE_DEEP_SCAN_LIMIT)
+        pool = QuotePool()
+        pool.items = entries
+        pool.fetched_at = now
+        QUOTE_POOLS[key] = pool
+        return entries
+
+
+def choose_unrepeated(candidates: list[QuoteEntry], recent: deque[int]) -> QuoteEntry | None:
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    keep = min(QUOTE_RECENT_LIMIT, len(candidates) - 1)
+    recent_ids = set(recent)
+    available = [entry for entry in candidates if entry.message_id not in recent_ids]
+    if not available:
+        last = recent[-1] if recent else None
+        recent.clear()
+        if last is not None:
+            recent.append(last)
+        available = [entry for entry in candidates if entry.message_id != last] or list(candidates)
+    chosen = random.choice(available)
+    recent.append(chosen.message_id)
+    while len(recent) > keep:
+        recent.popleft()
+    return chosen
+
+
+async def pick_random_quote(guild: discord.Guild, target: discord.Member | None) -> QuoteEntry | None:
+    entries = await quote_entries(guild, target)
+    if not entries:
+        return None
+    key: tuple[Any, ...] = (guild.id, target.id if target is not None else None)
+    recent = QUOTE_RECENT.setdefault(key, deque())
+    return choose_unrepeated(entries, recent)
+
+
+def format_quote(entry: QuoteEntry) -> str:
+    date_text = entry.created_at.strftime("%d.%m.%Y")
+    return f"{date_text} <@{entry.author_id}> - {entry.content}"
 
 
 async def say_quote(ctx: commands.Context, who: str = "") -> None:
@@ -827,26 +908,24 @@ async def say_quote(ctx: commands.Context, who: str = "") -> None:
         if target is None:
             await ctx.reply(f"Не нашёл участника «{query[:100]}» на сервере.")
             return
-    if not quote_channels(guild):
+    channels = quote_channels(guild)
+    if not channels:
         await ctx.reply("У бота нет доступа к чтению сообщений на сервере.")
         return
     await ctx.defer()
     try:
-        quotes = await collect_quote_messages(guild, target)
-        if not quotes and target is not None:
-            quotes = await collect_quote_messages(guild, target, limit=QUOTE_SCAN_LIMIT * 5)
+        entry = await pick_random_quote(guild, target)
     except Exception:
         log.exception("Ошибка сбора цитат")
         await ctx.send("Не получилось собрать цитаты, попробуй позже.")
         return
-    if not quotes:
+    if entry is None:
         if target is not None:
             await ctx.send(f"У участника {target.mention} не нашлось цитат.")
         else:
             await ctx.send("Цитат пока нет.")
         return
-    author_id, created_at, content = random.choice(quotes)
-    await ctx.send(format_quote(author_id, created_at, content)[:2000])
+    await ctx.send(format_quote(entry)[:2000])
 
 
 @bot.hybrid_command(name="цитата", description="Случайная цитата с сервера")
