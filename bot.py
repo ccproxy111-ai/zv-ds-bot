@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -32,7 +33,8 @@ REMOTE = bool(GITHUB_TOKEN and "/" in GITHUB_REPO)
 
 CONFIG_SYNC_SECONDS = 5
 STATE_PUBLISH_SECONDS = 60
-NOTICE_DELETE_AFTER = 5.0
+NOTICE_LIFETIME = 15.0
+NOTICE_THREAD_NAME = "Уведомление"
 
 IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".webp", ".bmp",
@@ -492,24 +494,43 @@ async def on_message(message: discord.Message) -> None:
         log.exception("Ошибка при удалении сообщения")
 
     if deleted:
-        await notify_author(message)
+        asyncio.create_task(notify_author(message))
     await log_deletion(message, reasons, deleted)
 
 
 async def notify_author(message: discord.Message) -> None:
     channel = message.channel
+    author = message.author
+    target: Any = channel.parent if isinstance(channel, discord.Thread) else channel
+    if isinstance(target, discord.TextChannel):
+        try:
+            thread = await target.create_thread(
+                name=NOTICE_THREAD_NAME,
+                type=discord.ChannelType.private_thread,
+                invitable=False,
+            )
+        except discord.HTTPException:
+            log.exception("Не удалось создать приватный тред в #%s", target.name)
+        else:
+            try:
+                await thread.add_user(author)
+                await thread.send(FORBIDDEN_REPLY)
+                await asyncio.sleep(NOTICE_LIFETIME)
+            except discord.HTTPException:
+                log.exception("Не удалось отправить уведомление в приватный тред")
+            finally:
+                try:
+                    await thread.delete()
+                except discord.HTTPException:
+                    log.exception("Не удалось удалить приватный тред %s", thread.id)
+            return
     if not hasattr(channel, "send"):
         return
     try:
         await channel.send(
             FORBIDDEN_REPLY,
-            allowed_mentions=discord.AllowedMentions(users=[message.author], replied_user=False),
-            delete_after=NOTICE_DELETE_AFTER,
-        )
-    except discord.Forbidden:
-        log.warning(
-            "Нет права писать в канал #%s (уведомление автору не отправлено)",
-            getattr(channel, "name", channel.id),
+            allowed_mentions=discord.AllowedMentions(users=[author], replied_user=False),
+            delete_after=NOTICE_LIFETIME,
         )
     except discord.HTTPException:
         log.exception("Не удалось отправить уведомление в #%s", getattr(channel, "name", channel.id))
