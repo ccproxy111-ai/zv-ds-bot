@@ -1774,8 +1774,10 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("работа", "работать", "💼", "заработать 100–500 обезьянок и квоту"),
     ("казино", "каз, деп", "🎰", "ставка: удвоить или проиграть"),
     ("балтоп", "баланстоп", "🏆", "топ-5 по обезьянкам"),
+    ("кража", "украсть", "🥷", "украсть обезьянок у участника"),
     ("какать", "покакать, срать, посрать", "💩", "покакать и добавить в прогресс"),
     ("топкакунов", "топкакашек, топкакашки, топсрунов, какашкитоп, срунытоп", "💩", "топ-5 по какашкам"),
+    ("67", "", "🖕", "грубый мем 67"),
     ("команды", "", "📖", "список команд"),
 )
 
@@ -1812,32 +1814,42 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
         await ctx.reply("Эта команда работает только на сервере.")
         return
     cleaned = str(bet_raw).strip().replace(" ", "").replace("_", "").replace("ё", "е")
-    bet = _to_int(cleaned)
-    if bet is None or bet <= 0:
-        await ctx.reply(
-            f"🎰 Напиши ставку: `!каз 50` (от {CASINO_MIN_BET} до {CASINO_MAX_BET} обезьянок🐵)",
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-        return
-    if bet < CASINO_MIN_BET:
-        await ctx.reply(
-            f"🎰 Минимальная ставка — **{format_monkeys(CASINO_MIN_BET)}**🐵",
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-        return
-    if bet > CASINO_MAX_BET:
-        await ctx.reply(
-            f"🎰 Максимальная ставка — **{format_monkeys(CASINO_MAX_BET)}**🐵",
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-        return
+    word = cleaned.casefold()
     balance = balance_get(ctx.guild.id, ctx.author.id)
-    if balance < bet:
-        await ctx.reply(
-            f"🐵 Недостаточно обезьянок: на счету **{format_monkeys(balance)}**, а ставка — **{format_monkeys(bet)}**.",
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-        return
+    if word in ("все", "всё"):
+        if balance < CASINO_MIN_BET:
+            await ctx.reply(
+                f"🐵 Недостаточно обезьянок: на счету **{format_monkeys(balance)}**, минимальная ставка — **{format_monkeys(CASINO_MIN_BET)}**.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        bet = min(balance, CASINO_MAX_BET)
+    else:
+        bet = _to_int(cleaned)
+        if bet is None or bet <= 0:
+            await ctx.reply(
+                f"🎰 Напиши ставку: `!каз 50` или `!каз всё` (от {CASINO_MIN_BET} до {CASINO_MAX_BET} обезьянок🐵)",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        if bet < CASINO_MIN_BET:
+            await ctx.reply(
+                f"🎰 Минимальная ставка — **{format_monkeys(CASINO_MIN_BET)}**🐵",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        if bet > CASINO_MAX_BET:
+            await ctx.reply(
+                f"🎰 Максимальная ставка — **{format_monkeys(CASINO_MAX_BET)}**🐵",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        if balance < bet:
+            await ctx.reply(
+                f"🐵 Недостаточно обезьянок: на счету **{format_monkeys(balance)}**, а ставка — **{format_monkeys(bet)}**.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
     win = random.random() < CASINO_WIN_CHANCE
     new_balance = balance_add(ctx.guild.id, ctx.author.id, bet if win else -bet)
     if win:
@@ -1864,19 +1876,19 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
 
 
 @bot.hybrid_command(name="казино", description="Казино: удвоить ставку или проиграть")
-@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок или «всё»")
 async def kazino(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
 
 @bot.hybrid_command(name="каз", description="Казино: удвоить ставку или проиграть")
-@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок или «всё»")
 async def kaz(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
 
 @bot.hybrid_command(name="деп", description="Казино: удвоить ставку или проиграть")
-@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок или «всё»")
 async def dep(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
@@ -2059,6 +2071,116 @@ async def kakashkitop(ctx: commands.Context) -> None:
 @bot.hybrid_command(name="срунытоп", description="Топ-5 по какашкам")
 async def srunytop(ctx: commands.Context) -> None:
     await say_poop_top(ctx)
+
+
+SIX_SEVEN_PHRASES: tuple[str, ...] = (
+    "💀 Сдохни, выблядок, несмешной мем, иди нахуй!",
+    "🤡 Иди нахуй, уёбок, твой мем — кринж помойный!",
+    "🖕 Завали ебало, хуесос, твой мем даже боту противен!",
+    "🤬 Ты такой тупой пиздюк, что даже мем из тебя не вышел!",
+    "💩 Мем — говно, а ты — его главный автор, съеби нахуй!",
+    "🚮 Выблядок тупой, твой мем — мусор, иди нахуй!",
+    "🧠 Долбоёб безмозглый, мозг к мему не прилагается, иди нахуй!",
+    "🔥 Чмо ебаное, твой мем — хуйня, проваливай нахуй!",
+    "👎 Несмешная хуета, уёбок, тебя даже в помойке засмеют!",
+    "🤮 Уёбище ебаное, ты зачем эту хуйню тут написал?!",
+    "💀 Заткнись, хуйло, от твоего мема одни срамы!",
+    "🖕 Хуесос вонючий, иди нахуй со своим мемом!",
+    "🤡 Пиздюк тупой, твой мем — позор, проваливай нахуй!",
+    "💩 Ебаный выродок, твой мем — хуйня, иди нахуй!",
+    "👏 Молодец, уёбок, таким дебилом и оставайся!",
+)
+SIX_SEVEN_LOVE_CHANCE = 0.01
+
+
+async def say_67(ctx: commands.Context) -> None:
+    if random.random() < SIX_SEVEN_LOVE_CHANCE:
+        await ctx.reply("67!", allowed_mentions=discord.AllowedMentions.none())
+        return
+    await ctx.reply(random.choice(SIX_SEVEN_PHRASES), allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="67", description="Грубый мем 67 (осторожно, очень грубо)")
+async def six_seven(ctx: commands.Context) -> None:
+    await say_67(ctx)
+
+
+STEAL_SUCCESS_CHANCE = 0.3
+STEAL_MIN_PERCENT = 5
+STEAL_MAX_PERCENT = 20
+
+
+async def say_steal(ctx: commands.Context, target_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    query = normalize_member_query(target_raw)
+    if not query:
+        await ctx.reply(
+            "🥷 Напиши, у кого украсть: `!кража @ник` или `!кража Ник`",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    target = resolve_member_by_query(ctx.guild, target_raw)
+    if target is None:
+        await ctx.reply(
+            f"🥷 Не нашёл участника «{query[:100]}» на сервере.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    if target.id == ctx.author.id:
+        await ctx.reply("🥷 Нельзя украсть обезьянок у самого себя! 🙃")
+        return
+    if target.bot:
+        await ctx.reply("🥷 У ботов обезьянок нет — красть нечего! 🤖")
+        return
+    thief_name = discord.utils.escape_markdown(getattr(ctx.author, "display_name", None) or ctx.author.name)
+    victim_name = discord.utils.escape_markdown(getattr(target, "display_name", None) or target.name)
+    victim_balance = balance_get(ctx.guild.id, target.id)
+    if victim_balance <= 0:
+        embed = discord.Embed(
+            title="🥷 Кража не удалась",
+            description=f"**{thief_name}** попытался украсть обезьянок у **{victim_name}**, но у жертвы пусто! 🕳️✨",
+            color=discord.Color.dark_gray(),
+        )
+        await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        return
+    if random.random() < STEAL_SUCCESS_CHANCE:
+        percent = random.randint(STEAL_MIN_PERCENT, STEAL_MAX_PERCENT)
+        amount = min(victim_balance, max(1, round(victim_balance * percent / 100)))
+        balance_add(ctx.guild.id, target.id, -amount)
+        new_thief_balance = balance_add(ctx.guild.id, ctx.author.id, amount)
+        embed = discord.Embed(
+            title="🥷 Кража удалась!",
+            description=(
+                f"**{thief_name}** украл **{format_monkeys(amount)}** у **{victim_name}**! 💸\n"
+                f"📊 Это {percent}% от кошелька жертвы\n"
+                f"🐵 Твой баланс: **{format_monkeys(new_thief_balance)}**"
+            ),
+            color=discord.Color.gold(),
+        )
+    else:
+        embed = discord.Embed(
+            title="🚨 Кража провалилась!",
+            description=(
+                f"**{thief_name}** попытался украсть обезьянок у **{victim_name}**, но его поймали! 😂\n"
+                f"🐵 Баланс без изменений: **{format_monkeys(balance_get(ctx.guild.id, ctx.author.id))}**"
+            ),
+            color=discord.Color.red(),
+        )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="кража", description="Украсть от 5% до 20% обезьянок у участника")
+@app_commands.describe(target="Ник или @упоминание участника")
+async def krazha(ctx: commands.Context, *, target: str = "") -> None:
+    await say_steal(ctx, target)
+
+
+@bot.hybrid_command(name="украсть", description="Украсть от 5% до 20% обезьянок у участника")
+@app_commands.describe(target="Ник или @упоминание участника")
+async def ukrast(ctx: commands.Context, *, target: str = "") -> None:
+    await say_steal(ctx, target)
 
 
 @bot.event
