@@ -517,6 +517,35 @@
   .cd-item.modified .cd-name .cmd { color: #fff; }
   .cd-item.modified { box-shadow: inset 2px 0 0 var(--accent); }
 
+  /* ---------- Balances tab ---------- */
+  .bal-status { font-size: 13px; min-height: 18px; margin: 4px 0 10px; }
+  .bal-status.saved { color: var(--green); }
+  .bal-status.error { color: #ff8a8a; }
+  .bal-search {
+    display: block; width: 100%; max-width: 360px; margin: 0 0 10px;
+    background: #1e1f22; border: 1px solid #1f2024; border-radius: 4px; color: #fff;
+    padding: 8px 10px; font-size: 13px;
+  }
+  .bal-search:focus { border-color: var(--accent); outline: none; }
+  .bal-list { display: flex; flex-direction: column; gap: 6px; }
+  .bal-item {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: #2b2d31; border-radius: 6px; padding: 8px 12px;
+  }
+  .bal-item[hidden] { display: none; }
+  .bal-item.modified { box-shadow: inset 2px 0 0 var(--accent); }
+  .bal-name { flex: 1 1 160px; min-width: 120px; font-weight: 600; color: #fff; word-break: break-word; font-size: 14px; }
+  .bal-now { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .bal-now b { color: #fff; }
+  .bal-controls { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+  .bal-input {
+    width: 96px; text-align: right; padding: 6px 8px; font-size: 13px;
+    background: #1e1f22; border: 1px solid #1f2024; border-radius: 3px; color: #fff;
+  }
+  .bal-input:focus { border-color: var(--accent); outline: none; }
+  .bal-input.changed { border-color: var(--accent); }
+  input.bal-invalid { border-color: var(--red) !important; }
+
   /* ---------- Logs / settings tab ---------- */
   .log-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .log-pick select { max-width: 420px; }
@@ -707,6 +736,14 @@
   var dirty = false;
   var errorText = '';
   var saveNoticeType = '';
+
+  // balances.json (site-only monkey editing)
+  var balances = {};
+  var balancesSha = null;
+  var balanceDraft = {};
+  var balanceNotice = '';
+  var balanceSaving = false;
+  var balanceSearch = '';
 
   var locked = false;
   var lockRemain = 0;
@@ -971,6 +1008,13 @@
       dirty = false;
       errorText = '';
       saveNoticeType = '';
+      return getFile('balances.json');
+    }).then(function (br) {
+      balancesSha = br.sha || null;
+      var bp = parseJsonSafe(br.text, {});
+      balances = (bp && typeof bp === 'object' && !Array.isArray(bp)) ? bp : {};
+      balanceDraft = {};
+      balanceNotice = '';
       renderApp();
     });
   }
@@ -1297,7 +1341,8 @@
       { id: 'automod', icon: '🛡️', title: 'Автомод' },
       { id: 'commands', icon: '⌨️', title: 'Команды' },
       { id: 'cooldowns', icon: '⏱️', title: 'Кулдауны' },
-      { id: 'logs', icon: '📝', title: 'Логи и прочее' }
+      { id: 'logs', icon: '📝', title: 'Логи и прочее' },
+      { id: 'balances', icon: '🐵', title: 'Балансы' }
     ];
     return tabs.map(function (t) {
       return '<button type="button" class="tab' + (activeTab === t.id ? ' active' : '') + '" data-tab="' + t.id + '">' + t.icon + ' ' + esc(t.title) + '</button>';
@@ -1452,6 +1497,177 @@
       '</div>';
   }
 
+  // ---------- balances tab (site-only editing of monkeys in balances.json) ----------
+  function parseBalanceInput(raw) {
+    var text = String(raw == null ? '' : raw).trim();
+    if (!text) return 0;
+    if (!/^-?\d+$/.test(text)) return NaN;
+    var n = parseInt(text, 10);
+    if (!isFinite(n) || Math.abs(n) > 1000000000) return NaN;
+    return n;
+  }
+
+  function guildMembers(guild) {
+    var list = (guild && Array.isArray(guild.members)) ? guild.members.slice() : [];
+    var seen = {};
+    list.forEach(function (m) { if (m && m.id != null) seen[String(m.id)] = true; });
+    var gb = (balances && balances[guild.id] && typeof balances[guild.id] === 'object') ? balances[guild.id] : {};
+    Object.keys(gb).forEach(function (uid) {
+      if (!seen[uid]) { list.push({ id: uid, name: 'ID ' + uid }); seen[uid] = true; }
+    });
+    list.sort(function (a, b) {
+      return String(a.name || '').toLowerCase().localeCompare(String(b.name || '').toLowerCase(), 'ru');
+    });
+    return list;
+  }
+
+  function balanceOf(gid, uid) {
+    var gb = (balances && balances[gid] && typeof balances[gid] === 'object') ? balances[gid] : {};
+    var n = Number(gb[uid]);
+    return isFinite(n) ? n : 0;
+  }
+
+  function renderBalancesTab(guild) {
+    var members = guildMembers(guild);
+    var q = balanceSearch.trim().toLowerCase();
+    var rows = members.map(function (m) {
+      var uid = String(m.id);
+      var cur = balanceOf(guild.id, uid);
+      var hasDraft = balanceDraft && Object.prototype.hasOwnProperty.call(balanceDraft, uid);
+      var val = hasDraft ? balanceDraft[uid] : String(cur);
+      var changed = hasDraft && String(val).trim() !== String(cur);
+      var hide = !!q && String(m.name || uid).toLowerCase().indexOf(q) < 0;
+      return '<div class="bal-item' + (changed ? ' modified' : '') + '"' + (hide ? ' hidden' : '') + ' data-bal-item="' + esc(uid) + '" data-bal-name="' + esc(String(m.name || uid).toLowerCase()) + '">' +
+          '<span class="bal-name">' + esc(m.name || uid) + '</span>' +
+          '<span class="bal-now">сейчас: <b>' + esc(String(cur)) + '</b> 🐵</span>' +
+          '<span class="bal-controls">' +
+            '<button type="button" class="btn small ghost" data-act="bal-minus" data-uid="' + esc(uid) + '" title="Минус 100">−100</button>' +
+            '<input type="text" inputmode="numeric" autocomplete="off" class="bal-input' + (changed ? ' changed' : '') + '" data-bal="' + esc(uid) + '" value="' + esc(val) + '" aria-label="Обезьянки: ' + esc(m.name || uid) + '">' +
+            '<button type="button" class="btn small ghost" data-act="bal-plus" data-uid="' + esc(uid) + '" title="Плюс 100">+100</button>' +
+            '<button type="button" class="btn small ghost" data-act="bal-zero" data-uid="' + esc(uid) + '" title="Обнулить">0</button>' +
+          '</span>' +
+        '</div>';
+    }).join('');
+    var hasEdits = balanceDraft && Object.keys(balanceDraft).length > 0;
+    var noticeClass = balanceNotice ? (balanceNotice.charAt(0) === '❌' ? ' error' : ' saved') : '';
+    var listHtml = members.length
+      ? '<input type="text" id="balSearch" class="bal-search" placeholder="Поиск по нику…" value="' + esc(balanceSearch) + '" autocomplete="off">' +
+        '<div class="bal-list">' + rows + '</div>'
+      : '<p class="card-sub">Бот ещё не прислал список участников сервера в <code>state.json</code>. Подожди минуту, пока бот его опубликует, и нажми «⟳ Обновить» (вверху страницы).</p>';
+    return '<div class="tab-panel">' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>🐵 Обезьянки участников</h2>' +
+          '<div class="ch-actions">' +
+            '<button type="button" class="btn small ghost" data-act="bal-reload">⟳ Обновить</button>' +
+            '<button type="button" class="btn small primary" id="btnBalSave" data-act="bal-save"' + (hasEdits && !balanceSaving ? '' : ' disabled') + '>💾 Сохранить балансы</button>' +
+          '</div>' +
+        '</div>' +
+        '<p class="card-sub">Только на сайте: здесь можно поменять количество обезьянок любому участнику сервера. Значение уходит в <code>balances.json</code>, бот подхватит его в течение ~10 секунд. Можно вводить отрицательное число — баланс может уйти в минус. Пустое поле или <b>0</b> — обнулить участника.</p>' +
+        '<div class="bal-status' + noticeClass + '" id="balStatus">' + esc(balanceNotice) + '</div>' +
+        listHtml +
+      '</section>' +
+      '</div>';
+  }
+
+  function onBalanceInput(t) {
+    var uid = t.dataset.bal;
+    if (!uid || !draft) return;
+    var n = parseBalanceInput(t.value);
+    if (isNaN(n)) {
+      t.classList.add('bal-invalid');
+      t.title = 'Введи целое число, например 100 или -500';
+      return;
+    }
+    t.classList.remove('bal-invalid');
+    t.title = '';
+    if (!balanceDraft) balanceDraft = {};
+    var cur = balanceOf(selectedGuildId, uid);
+    if (n === cur) delete balanceDraft[uid];
+    else balanceDraft[uid] = String(n);
+    var changed = Object.prototype.hasOwnProperty.call(balanceDraft, uid);
+    var row = t.closest ? t.closest('.bal-item') : null;
+    if (row) row.classList.toggle('modified', changed);
+    t.classList.toggle('changed', changed);
+    balanceNotice = '';
+    var st = $('#balStatus', els.panel);
+    if (st) { st.textContent = ''; st.className = 'bal-status'; }
+    var btn = $('#btnBalSave', els.panel);
+    if (btn) btn.disabled = !Object.keys(balanceDraft).length || balanceSaving;
+  }
+
+  function buildBalancesText(base, gid, edits) {
+    var out = {};
+    Object.keys(base && typeof base === 'object' ? base : {}).forEach(function (g) {
+      if (base[g] && typeof base[g] === 'object' && !Array.isArray(base[g])) out[g] = Object.assign({}, base[g]);
+    });
+    if (!out[gid]) out[gid] = {};
+    Object.keys(edits).forEach(function (uid) {
+      if (edits[uid] === 0) delete out[gid][uid];
+      else out[gid][uid] = edits[uid];
+    });
+    if (!Object.keys(out[gid]).length) delete out[gid];
+    return JSON.stringify(out, null, 2) + '\n';
+  }
+
+  function saveBalancesNow() {
+    if (!conn || !selectedGuildId || !draft || balanceSaving) return;
+    var gid = selectedGuildId;
+    var edits = {};
+    Object.keys(balanceDraft || {}).forEach(function (uid) {
+      var n = parseBalanceInput(balanceDraft[uid]);
+      if (!isNaN(n)) edits[uid] = n;
+    });
+    if (!Object.keys(edits).length) return;
+    balanceSaving = true;
+    balanceNotice = '';
+    playSound('save');
+    renderGuildPanel();
+    putFile('balances.json', buildBalancesText(balances, gid, edits), 'Изменение балансов обезьянок с сайта', balancesSha).then(function (res) {
+      if (!res.conflict) return res;
+      return getFile('balances.json').then(function (fresh) {
+        balancesSha = fresh.sha;
+        var remote = parseJsonSafe(fresh.text, {});
+        return putFile('balances.json', buildBalancesText(remote, gid, edits), 'Изменение балансов обезьянок с сайта', balancesSha).then(function (res2) {
+          if (res2.conflict) throw new Error('файл балансов одновременно изменён — попробуй ещё раз');
+          return res2;
+        });
+      });
+    }).then(function () {
+      return getFile('balances.json').then(function (fresh) {
+        balancesSha = fresh.sha || null;
+        var bp = parseJsonSafe(fresh.text, {});
+        balances = (bp && typeof bp === 'object' && !Array.isArray(bp)) ? bp : {};
+        balanceDraft = {};
+        balanceSaving = false;
+        balanceNotice = '✅ Сохранено — бот подхватит изменения в течение ~10 секунд';
+        playSound('ok');
+        renderGuildPanel();
+      });
+    }).catch(function (err) {
+      balanceSaving = false;
+      balanceNotice = '❌ Не сохранено: ' + (err && err.message ? err.message : err);
+      playSound('error');
+      renderGuildPanel();
+    });
+  }
+
+  function refreshBalances() {
+    if (!conn || balanceSaving) return;
+    return getFile('balances.json').then(function (fr) {
+      balancesSha = fr.sha || null;
+      var bp = parseJsonSafe(fr.text, {});
+      balances = (bp && typeof bp === 'object' && !Array.isArray(bp)) ? bp : {};
+      balanceDraft = {};
+      balanceNotice = '🔄 Балансы обновлены';
+      playSound('click');
+      renderGuildPanel();
+    }).catch(function (err) {
+      balanceNotice = '❌ Не удалось обновить: ' + (err && err.message ? err.message : err);
+      playSound('error');
+      renderGuildPanel();
+    });
+  }
+
   function renderLogsTab(guild, channels) {
     var logOptions = '<option value="">— не вести логи —</option>' + channels.map(function (c) {
       return '<option value="' + esc(c.id) + '"' + (draft.log_channel_id === String(c.id) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
@@ -1562,6 +1778,7 @@
     var content = '';
     if (activeTab === 'commands') content = renderCommandsTab();
     else if (activeTab === 'cooldowns') content = renderCooldownsTab();
+    else if (activeTab === 'balances') content = renderBalancesTab(guild);
     else if (activeTab === 'logs') content = renderLogsTab(guild, channels);
     else { activeTab = 'automod'; content = renderAutomodTab(guild, channels); }
 
@@ -1684,6 +1901,24 @@
         playSound('click');
         renderGuildPanel();
       }
+    } else if (act === 'bal-minus' || act === 'bal-plus' || act === 'bal-zero') {
+      if (!draft) return;
+      var buid = btn.dataset.uid;
+      if (!buid) return;
+      var curText = (balanceDraft && Object.prototype.hasOwnProperty.call(balanceDraft, buid)) ? balanceDraft[buid] : String(balanceOf(selectedGuildId, buid));
+      var curN = parseBalanceInput(curText);
+      if (isNaN(curN)) curN = balanceOf(selectedGuildId, buid);
+      var nextN = act === 'bal-plus' ? curN + 100 : (act === 'bal-minus' ? curN - 100 : 0);
+      if (!balanceDraft) balanceDraft = {};
+      if (nextN === balanceOf(selectedGuildId, buid)) delete balanceDraft[buid];
+      else balanceDraft[buid] = String(nextN);
+      balanceNotice = '';
+      playSound('click');
+      renderGuildPanel();
+    } else if (act === 'bal-save') {
+      saveBalancesNow();
+    } else if (act === 'bal-reload') {
+      refreshBalances();
     } else if (act === 'reload') {
       refreshAll();
     }
@@ -1708,6 +1943,8 @@
       saveNoticeType = '';
       playSound('click');
       updateSaveUi();
+    } else if (t.matches('input[data-bal]')) {
+      onBalanceInput(t);
     } else if (t.matches('input[data-cd]')) {
       var cmdName = t.dataset.cd;
       var n = cooldownValue(t.value);
@@ -1758,6 +1995,15 @@
   els.panel.addEventListener('input', function (e) {
     var t = e.target;
     if (!t.matches || !draft || locked) return;
+    if (t.matches('#balSearch')) {
+      balanceSearch = t.value || '';
+      var bq = balanceSearch.trim().toLowerCase();
+      $$('.bal-item', els.panel).forEach(function (row) {
+        row.hidden = !!bq && String(row.dataset.balName || '').indexOf(bq) < 0;
+      });
+      return;
+    }
+    if (t.matches('input[data-bal]')) { onBalanceInput(t); return; }
     if (!t.matches('input[data-cd-range]')) return;
     var rName = t.dataset.cdRange;
     var rv = cooldownValue(t.value);
@@ -1796,6 +2042,9 @@
     if (dirty && !window.confirm('Есть несохранённые изменения. Перейти на другой сервер без сохранения?')) return;
     selectedGuildId = id;
     resetDraft();
+    balanceDraft = {};
+    balanceNotice = '';
+    balanceSearch = '';
     dirty = false;
     errorText = '';
     saveNoticeType = '';
@@ -1864,6 +2113,11 @@
     selectedGuildId = null;
     draft = null;
     selectedScope = 'default';
+    balances = {};
+    balancesSha = null;
+    balanceDraft = {};
+    balanceNotice = '';
+    balanceSearch = '';
     dirty = false;
     errorText = '';
     saveNoticeType = '';
@@ -1904,7 +2158,7 @@
   try { var s = localStorage.getItem(LS_SOUND); if (s === '0') soundOn = false; } catch (e) { soundOn = true; }
   try {
     var t0 = localStorage.getItem(LS_TAB);
-    if (t0 && ['automod', 'commands', 'cooldowns', 'logs'].indexOf(t0) >= 0) activeTab = t0;
+    if (t0 && ['automod', 'commands', 'cooldowns', 'logs', 'balances'].indexOf(t0) >= 0) activeTab = t0;
   } catch (e) {}
   applySoundUi();
   var saved = null;
