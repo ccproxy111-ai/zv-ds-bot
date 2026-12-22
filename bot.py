@@ -35,6 +35,8 @@ SETTINGS_PATH = os.getenv("SETTINGS_PATH", "settings.json").strip() or "settings
 STATE_PATH = os.getenv("STATE_PATH", "state.json").strip() or "state.json"
 BALANCES_PATH = os.getenv("BALANCES_PATH", "balances.json").strip() or "balances.json"
 BALANCES_LOCAL_PATH = Path(os.getenv("BALANCES_LOCAL_PATH", "data/balances.json"))
+PROGRESS_PATH = os.getenv("PROGRESS_PATH", "progress.json").strip() or "progress.json"
+PROGRESS_LOCAL_PATH = Path(os.getenv("PROGRESS_LOCAL_PATH", "data/progress.json"))
 REMOTE = bool(GITHUB_TOKEN and "/" in GITHUB_REPO)
 
 CONFIG_SYNC_SECONDS = 5
@@ -413,6 +415,179 @@ async def balances_save_loop() -> None:
         log.exception("Ошибка сохранения балансов")
 
 
+PROGRESS: dict[str, dict[str, dict[str, int]]] = {}
+PROGRESS_SHA: str | None = None
+PROGRESS_DIRTY = False
+PROGRESS_VERSION = 0
+PROGRESS_LOADED = not REMOTE
+
+
+def normalize_progress(raw: Any) -> dict[str, dict[str, dict[str, int]]]:
+    out: dict[str, dict[str, dict[str, int]]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for gid, users in raw.items():
+        if not isinstance(users, dict):
+            continue
+        clean: dict[str, dict[str, int]] = {}
+        for uid, entry in users.items():
+            if not isinstance(entry, dict):
+                continue
+            quota = max(0, _to_int(entry.get("work_quota")) or 0)
+            poop = max(0, _to_int(entry.get("poop")) or 0)
+            if quota > 0 or poop > 0:
+                clean[str(uid)] = {"work_quota": quota, "poop": poop}
+        if clean:
+            out[str(gid)] = clean
+    return out
+
+
+def load_local_progress() -> None:
+    PROGRESS.clear()
+    try:
+        if not PROGRESS_LOCAL_PATH.exists():
+            return
+        data = json.loads(PROGRESS_LOCAL_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        log.warning("Не удалось прочитать %s, прогресс начинаю с пустого", PROGRESS_LOCAL_PATH)
+        return
+    PROGRESS.update(normalize_progress(data))
+
+
+def save_local_progress() -> bool:
+    if REMOTE:
+        return False
+    try:
+        PROGRESS_LOCAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = PROGRESS_LOCAL_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(PROGRESS, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(PROGRESS_LOCAL_PATH)
+        return True
+    except OSError:
+        log.exception("Не удалось сохранить локальный прогресс в %s", PROGRESS_LOCAL_PATH)
+        return False
+
+
+if not REMOTE:
+    load_local_progress()
+
+
+def progress_get(guild_id: int, user_id: int) -> dict[str, int]:
+    entry = PROGRESS.get(str(guild_id), {}).get(str(user_id))
+    if isinstance(entry, dict):
+        return entry
+    return {"work_quota": 0, "poop": 0}
+
+
+def progress_set(guild_id: int, user_id: int, key: str, value: int) -> None:
+    global PROGRESS_DIRTY, PROGRESS_VERSION
+    gid, uid = str(guild_id), str(user_id)
+    users = PROGRESS.setdefault(gid, {})
+    entry = users.setdefault(uid, {"work_quota": 0, "poop": 0})
+    entry[key] = max(0, int(value))
+    if entry.get("work_quota", 0) == 0 and entry.get("poop", 0) == 0:
+        users.pop(uid, None)
+        if not users:
+            PROGRESS.pop(gid, None)
+    PROGRESS_DIRTY = True
+    PROGRESS_VERSION += 1
+    if not REMOTE:
+        save_local_progress()
+        PROGRESS_DIRTY = False
+
+
+def progress_add(guild_id: int, user_id: int, key: str, amount: int) -> int:
+    current = progress_get(guild_id, user_id).get(key, 0)
+    new_value = max(0, int(current) + int(amount))
+    progress_set(guild_id, user_id, key, new_value)
+    return new_value
+
+
+def poop_top(guild_id: int, limit: int = 5) -> list[tuple[int, int]]:
+    users = PROGRESS.get(str(guild_id), {})
+    rows: list[tuple[int, int]] = []
+    for uid_raw, entry in users.items():
+        if not isinstance(entry, dict):
+            continue
+        uid = _to_int(uid_raw)
+        grams = _to_int(entry.get("poop")) or 0
+        if uid is not None and grams > 0:
+            rows.append((uid, grams))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return rows[:limit]
+
+
+async def load_progress_remote() -> None:
+    global PROGRESS_SHA, PROGRESS_LOADED
+    if bot.store is None:
+        return
+    try:
+        text, sha, _etag, _not_modified = await bot.store.get_file(PROGRESS_PATH)
+    except Exception:
+        log.exception("Не удалось прочитать %s из GitHub", PROGRESS_PATH)
+        return
+    PROGRESS_SHA = sha
+    if text:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            log.error("%s содержит некорректный JSON — оставляю текущий прогресс", PROGRESS_PATH)
+            return
+        PROGRESS.clear()
+        PROGRESS.update(normalize_progress(data))
+    PROGRESS_LOADED = True
+    log.info("Прогресс загружен (серверов: %d)", len(PROGRESS))
+
+
+async def save_progress_remote(force: bool = False) -> bool:
+    global PROGRESS_SHA, PROGRESS_DIRTY
+    if bot.store is None or not PROGRESS_LOADED:
+        return False
+    if not PROGRESS_DIRTY and not force:
+        return True
+    version = PROGRESS_VERSION
+    text = json.dumps(PROGRESS, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    for _attempt in range(2):
+        try:
+            ok = await bot.store.put_file(PROGRESS_PATH, text, "Обновление прогресса (работа и какашки)", PROGRESS_SHA)
+        except Exception:
+            log.exception("Не удалось сохранить прогресс в GitHub")
+            return False
+        if ok:
+            if PROGRESS_VERSION == version:
+                PROGRESS_DIRTY = False
+            try:
+                _text, sha, _etag, _not_modified = await bot.store.get_file(PROGRESS_PATH)
+                PROGRESS_SHA = sha
+            except Exception:
+                pass
+            return True
+        try:
+            _text, sha, _etag, _not_modified = await bot.store.get_file(PROGRESS_PATH)
+            PROGRESS_SHA = sha
+        except Exception:
+            return False
+    return False
+
+
+@tasks.loop(seconds=BALANCES_SAVE_SECONDS)
+async def progress_save_loop() -> None:
+    global PROGRESS_DIRTY
+    try:
+        if not PROGRESS_LOADED:
+            if REMOTE:
+                await load_progress_remote()
+            return
+        if PROGRESS_DIRTY:
+            if REMOTE:
+                await save_progress_remote()
+            else:
+                if save_local_progress():
+                    PROGRESS_DIRTY = False
+    except Exception:
+        log.exception("Ошибка сохранения прогресса")
+
+
 def _replace_config(data: Any) -> None:
     CONFIG.clear()
     if isinstance(data, dict):
@@ -562,6 +737,7 @@ class AutoModBot(commands.Bot):
             config_sync_loop.start()
             state_publish_loop.start()
         balances_save_loop.start()
+        progress_save_loop.start()
         maintenance_loop.start()
 
     async def on_ready(self) -> None:
@@ -575,6 +751,8 @@ class AutoModBot(commands.Bot):
             await publish_state_once()
             if not BALANCES_LOADED:
                 await load_balances_remote()
+            if not PROGRESS_LOADED:
+                await load_progress_remote()
         if not getattr(self, "_commands_synced", False):
             self._commands_synced = True
             for guild in self.guilds:
@@ -605,6 +783,13 @@ class AutoModBot(commands.Bot):
                 save_local_balances()
         except Exception:
             log.exception("Не удалось сохранить балансы при остановке")
+        try:
+            if REMOTE and PROGRESS_LOADED and PROGRESS_DIRTY:
+                await save_progress_remote()
+            elif not REMOTE and PROGRESS_DIRTY:
+                save_local_progress()
+        except Exception:
+            log.exception("Не удалось сохранить прогресс при остановке")
         if self.session is not None:
             await self.session.close()
             self.session = None
@@ -1041,11 +1226,6 @@ async def say_hi(ctx: commands.Context) -> None:
     await ctx.reply(pick_hi_reply())
 
 
-@bot.hybrid_command(name="hi", description="Поздороваться")
-async def hi(ctx: commands.Context) -> None:
-    await say_hi(ctx)
-
-
 @bot.hybrid_command(name="привет", description="Поздороваться")
 async def privet(ctx: commands.Context) -> None:
     await say_hi(ctx)
@@ -1076,21 +1256,11 @@ async def kto(ctx: commands.Context, *, phrase: str = "") -> None:
     await say_who(ctx, phrase)
 
 
-@bot.hybrid_command(name="who", description="Выбрать случайного участника сервера")
-async def who(ctx: commands.Context, *, phrase: str = "") -> None:
-    await say_who(ctx, phrase)
-
-
 async def say_im(ctx: commands.Context, phrase: str = "") -> None:
     text = phrase.strip()[:1800]
     percent = random.randint(1, 100)
     answer = f"{ctx.author.mention} {text} - на {percent}%" if text else f"{ctx.author.mention} - на {percent}%"
     await ctx.reply(answer)
-
-
-@bot.hybrid_command(name="im", description="Случайный процент")
-async def im(ctx: commands.Context, *, phrase: str = "") -> None:
-    await say_im(ctx, phrase)
 
 
 @bot.hybrid_command(name="я", description="Случайный процент")
@@ -1356,12 +1526,6 @@ async def citata(ctx: commands.Context, *, who: str = "") -> None:
     await say_quote(ctx, who)
 
 
-@bot.hybrid_command(name="quote", description="Случайная цитата с сервера")
-@app_commands.describe(who="Ник или @упоминание участника (необязательно)")
-async def quote(ctx: commands.Context, *, who: str = "") -> None:
-    await say_quote(ctx, who)
-
-
 PREDICTIONS_BAD: tuple[str, ...] = (
     "Ты будешь до конца жизни искать зарядку от телефона, а найдёшь только хуй в розетке 🔌😂",
     "Ты станешь самым известным лохом района, и тебе даже памятник поставят из говна 🗿💩",
@@ -1485,11 +1649,6 @@ async def predskazanie(ctx: commands.Context) -> None:
     await say_prediction(ctx)
 
 
-@bot.hybrid_command(name="prediction", description="Случайное предсказание")
-async def prediction(ctx: commands.Context) -> None:
-    await say_prediction(ctx)
-
-
 RANDOM_ANSWERS: tuple[str, ...] = ("✅ - да", "❌ - нет")
 
 
@@ -1501,10 +1660,6 @@ async def say_random_answer(ctx: commands.Context) -> None:
 async def random_ru(ctx: commands.Context) -> None:
     await say_random_answer(ctx)
 
-
-@bot.hybrid_command(name="random", description="Случайный ответ: да или нет")
-async def random_en(ctx: commands.Context) -> None:
-    await say_random_answer(ctx)
 
 async def say_probability(ctx: commands.Context, phrase: str = "") -> None:
     text = phrase.strip()[:1800]
@@ -1518,12 +1673,6 @@ async def say_probability(ctx: commands.Context, phrase: str = "") -> None:
 @bot.hybrid_command(name="вероятность", description="Случайная вероятность 1-100% для фразы")
 @app_commands.describe(phrase="Фраза, для которой нужна вероятность")
 async def veroyatnost(ctx: commands.Context, *, phrase: str = "") -> None:
-    await say_probability(ctx, phrase)
-
-
-@bot.hybrid_command(name="probability", description="Случайная вероятность 1-100% для фразы")
-@app_commands.describe(phrase="Фраза, для которой нужна вероятность")
-async def probability(ctx: commands.Context, *, phrase: str = "") -> None:
     await say_probability(ctx, phrase)
 
 
@@ -1552,16 +1701,6 @@ async def bal(ctx: commands.Context) -> None:
     await say_balance(ctx)
 
 
-@bot.hybrid_command(name="balance", description="Показать баланс обезьянок")
-async def balance(ctx: commands.Context) -> None:
-    await say_balance(ctx)
-
-
-@bot.hybrid_command(name="bal", description="Показать баланс обезьянок")
-async def bal_en(ctx: commands.Context) -> None:
-    await say_balance(ctx)
-
-
 async def say_credit(ctx: commands.Context) -> None:
     if ctx.guild is None:
         await ctx.reply("Эта команда работает только на сервере.")
@@ -1576,11 +1715,6 @@ async def say_credit(ctx: commands.Context) -> None:
 
 @bot.hybrid_command(name="кредит", description="Получить от 10 до 100 обезьянок")
 async def kredit(ctx: commands.Context) -> None:
-    await say_credit(ctx)
-
-
-@bot.hybrid_command(name="credit", description="Получить от 10 до 100 обезьянок")
-async def credit(ctx: commands.Context) -> None:
     await say_credit(ctx)
 
 
@@ -1621,16 +1755,6 @@ async def baltop_ru(ctx: commands.Context) -> None:
     await say_baltop(ctx)
 
 
-@bot.hybrid_command(name="balancetop", description="Топ-5 участников по обезьянкам")
-async def balancetop_en(ctx: commands.Context) -> None:
-    await say_baltop(ctx)
-
-
-@bot.hybrid_command(name="baltop", description="Топ-5 участников по обезьянкам")
-async def baltop_en(ctx: commands.Context) -> None:
-    await say_baltop(ctx)
-
-
 @bot.hybrid_command(name="баланстоп", description="Топ-5 участников по обезьянкам")
 async def balanstrop_ru(ctx: commands.Context) -> None:
     await say_baltop(ctx)
@@ -1638,18 +1762,21 @@ async def balanstrop_ru(ctx: commands.Context) -> None:
 
 HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     # (команда, вариации, эмодзи, краткое описание)
-    ("hi", "привет", "👋", "поздороваться"),
-    ("кто", "who", "🎯", "случайный участник"),
-    ("im", "я", "💯", "случайный процент"),
-    ("цитата", "quote", "📜", "случайная цитата"),
-    ("предсказание", "prediction", "🔮", "случайное предсказание"),
-    ("рандом", "random", "🎲", "да или нет"),
-    ("вероятность", "probability", "📊", "вероятность фразы"),
-    ("баланс", "бал, balance, bal", "🐵", "баланс обезьянок"),
-    ("кредит", "credit", "🎁", "получить 10–100 обезьянок"),
-    ("казино", "каз, деп, casino, cas, dep", "🎰", "ставка: удвоить или проиграть"),
-    ("балтоп", "баланстоп, baltop, balancetop", "🏆", "топ-5 по обезьянкам"),
-    ("команды", "comands", "📖", "список команд"),
+    ("привет", "", "👋", "поздороваться"),
+    ("кто", "", "🎯", "случайный участник"),
+    ("я", "", "💯", "случайный процент"),
+    ("цитата", "", "📜", "случайная цитата"),
+    ("предсказание", "", "🔮", "случайное предсказание"),
+    ("рандом", "", "🎲", "да или нет"),
+    ("вероятность", "", "📊", "вероятность фразы"),
+    ("баланс", "бал", "🐵", "баланс обезьянок"),
+    ("кредит", "", "🎁", "получить 10–100 обезьянок"),
+    ("работа", "работать", "💼", "заработать 100–500 обезьянок и квоту"),
+    ("казино", "каз, деп", "🎰", "ставка: удвоить или проиграть"),
+    ("балтоп", "баланстоп", "🏆", "топ-5 по обезьянкам"),
+    ("какать", "покакать, срать, посрать", "💩", "покакать и добавить в прогресс"),
+    ("топкакунов", "топкакашек, топкакашки, топсрунов, какашкитоп, срунытоп", "💩", "топ-5 по какашкам"),
+    ("команды", "", "📖", "список команд"),
 )
 
 
@@ -1672,11 +1799,6 @@ async def say_help(ctx: commands.Context) -> None:
 
 @bot.hybrid_command(name="команды", description="Список всех команд")
 async def komandy(ctx: commands.Context) -> None:
-    await say_help(ctx)
-
-
-@bot.hybrid_command(name="comands", description="Список всех команд")
-async def comands(ctx: commands.Context) -> None:
     await say_help(ctx)
 
 
@@ -1759,22 +1881,184 @@ async def dep(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
 
-@bot.hybrid_command(name="casino", description="Казино: удвоить ставку или проиграть")
-@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
-async def casino(ctx: commands.Context, *, bet: str = "") -> None:
-    await say_casino(ctx, bet)
+WORK_MIN = 100
+WORK_MAX = 500
+WORK_QUOTA_MAX = 30
+WORK_BONUS_MIN = 1000
+WORK_BONUS_MAX = 5000
+
+WORK_MESSAGES: tuple[str, ...] = (
+    "🍕 Доставил {n} пицц и получил {m}!",
+    "🍔 Слепил {n} бургеров на кухне и получил {m}!",
+    "🍳 Приготовил {n} блюд в ресторане и получил {m}!",
+    "📦 Перенёс {n} коробок на складе и получил {m}!",
+    "🚕 Подвёз {n} пассажиров в такси и получил {m}!",
+    "🍜 Сварил {n} порций лапши и получил {m}!",
+    "🚚 Разгрузил {n} фур на складе и получил {m}!",
+    "🍣 Накатал {n} роллов за смену и получил {m}!",
+    "🧹 Помыл {n} тарелок после смены и получил {m}!",
+    "🚗 Отвёз {n} пассажиров по городу и получил {m}!",
+)
 
 
-@bot.hybrid_command(name="cas", description="Казино: удвоить ставку или проиграть")
-@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
-async def cas(ctx: commands.Context, *, bet: str = "") -> None:
-    await say_casino(ctx, bet)
+async def say_work(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    earned = random.randint(WORK_MIN, WORK_MAX)
+    line = random.choice(WORK_MESSAGES).format(n=random.randint(1, 25), m=format_monkeys(earned))
+    quota = progress_get(ctx.guild.id, ctx.author.id).get("work_quota", 0) + 1
+    if quota >= WORK_QUOTA_MAX:
+        bonus = random.randint(WORK_BONUS_MIN, WORK_BONUS_MAX)
+        total = balance_add(ctx.guild.id, ctx.author.id, earned + bonus)
+        progress_set(ctx.guild.id, ctx.author.id, "work_quota", 0)
+        text = (
+            f"{line}\n"
+            f"🎉 Премия за 30 смен! Тебе начислено ещё **{format_monkeys(bonus)}**\n"
+            f"🐵 Баланс: **{format_monkeys(total)}**\n"
+            f"📈 До премии (0)/{WORK_QUOTA_MAX}"
+        )
+    else:
+        total = balance_add(ctx.guild.id, ctx.author.id, earned)
+        progress_set(ctx.guild.id, ctx.author.id, "work_quota", quota)
+        text = (
+            f"{line}\n"
+            f"🐵 Баланс: **{format_monkeys(total)}**\n"
+            f"📈 До премии ({quota})/{WORK_QUOTA_MAX}"
+        )
+    await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
 
 
-@bot.hybrid_command(name="dep", description="Казино: удвоить ставку или проиграть")
-@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
-async def dep_en(ctx: commands.Context, *, bet: str = "") -> None:
-    await say_casino(ctx, bet)
+@bot.hybrid_command(name="работа", description="Заработать от 100 до 500 обезьянок")
+async def rabota(ctx: commands.Context) -> None:
+    await say_work(ctx)
+
+
+@bot.hybrid_command(name="работать", description="Заработать от 100 до 500 обезьянок")
+async def rabotat(ctx: commands.Context) -> None:
+    await say_work(ctx)
+
+
+POOP_MAX_GRAMS = 10000
+
+POOP_MESSAGES: tuple[str, ...] = (
+    "💩 Срач века: ты выдал {mass} чистейшего удобрения! 🌱",
+    "💩 Ты присел на минутку и оставил {mass} — даже сантехник в шоке! 🚽",
+    "💩 Мощный залп: {mass} коричневого счастья! 💥",
+    "💩 Копил-копил и накопил {mass} — гордость взяла! 🏆",
+    "💩 Твой кишечник устроил салют на {mass}! 🎆",
+    "💩 Ты навалил {mass} — соседи снизу в курсе! 🔊",
+    "💩 Покакал на {mass} — теперь ты легче и красивее! ✨",
+    "💩 Бомба сброшена: {mass} — туалет выжил, но не уверен! 🚽",
+    "💩 Ты выдал {mass} — пора открывать завод по удобрениям! 🏭",
+    "💩 Такая кучка на {mass}, что мухи прилетели на экскурсию! 🪰",
+    "💩 Ты сходил по-крупному: {mass} — смыв не справился! 🌊",
+    "💩 Очередной шедевр: {mass} — можно в музей отправлять! 🖼️",
+)
+
+
+def format_mass(grams: int) -> str:
+    grams = max(0, int(grams))
+    kg, rem = divmod(grams, 1000)
+    if kg and rem:
+        return f"{kg} кг {rem} г"
+    if kg:
+        return f"{kg} кг"
+    return f"{rem} г"
+
+
+async def say_poop(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    grams = random.randint(1, POOP_MAX_GRAMS)
+    total = progress_add(ctx.guild.id, ctx.author.id, "poop", grams)
+    text = (
+        f"{random.choice(POOP_MESSAGES).format(mass=format_mass(grams))}\n"
+        f"💩 Всего накакано: **{format_mass(total)}**"
+    )
+    await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="какать", description="Покакать и добавить в прогресс")
+async def kakat(ctx: commands.Context) -> None:
+    await say_poop(ctx)
+
+
+@bot.hybrid_command(name="покакать", description="Покакать и добавить в прогресс")
+async def pokakat(ctx: commands.Context) -> None:
+    await say_poop(ctx)
+
+
+@bot.hybrid_command(name="срать", description="Покакать и добавить в прогресс")
+async def srat(ctx: commands.Context) -> None:
+    await say_poop(ctx)
+
+
+@bot.hybrid_command(name="посрать", description="Покакать и добавить в прогресс")
+async def posrat(ctx: commands.Context) -> None:
+    await say_poop(ctx)
+
+
+def build_pooptop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]]) -> discord.Embed:
+    embed = discord.Embed(
+        title="💩 Топ-5 — какашки",
+        color=discord.Color.from_rgb(139, 90, 43),
+    )
+    medals = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣")
+    lines: list[str] = []
+    for index, (user_id, grams) in enumerate(rows[:5]):
+        member = guild.get_member(user_id) if guild is not None else None
+        if member is not None:
+            name = getattr(member, "display_name", None) or member.name
+        else:
+            name = f"участник {user_id}"
+        safe_name = discord.utils.escape_markdown(name)[:32]
+        lines.append(f"{medals[index]} **{safe_name}** — {format_mass(grams)}")
+    embed.description = "\n".join(lines)
+    embed.set_footer(text=f"Всего какавших: {len(poop_top(guild.id, 100000)) if guild else 0}")
+    return embed
+
+
+async def say_poop_top(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = poop_top(ctx.guild.id, 5)
+    embed = build_pooptop_embed(ctx.guild, rows)
+    if not rows:
+        embed.description = "Пока никто не какал — начни с `!какать`!"
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="топкакунов", description="Топ-5 по какашкам")
+async def topkakunov(ctx: commands.Context) -> None:
+    await say_poop_top(ctx)
+
+
+@bot.hybrid_command(name="топкакашек", description="Топ-5 по какашкам")
+async def topkakashek(ctx: commands.Context) -> None:
+    await say_poop_top(ctx)
+
+
+@bot.hybrid_command(name="топкакашки", description="Топ-5 по какашкам")
+async def topkakashki(ctx: commands.Context) -> None:
+    await say_poop_top(ctx)
+
+
+@bot.hybrid_command(name="топсрунов", description="Топ-5 по какашкам")
+async def topsrunov(ctx: commands.Context) -> None:
+    await say_poop_top(ctx)
+
+
+@bot.hybrid_command(name="какашкитоп", description="Топ-5 по какашкам")
+async def kakashkitop(ctx: commands.Context) -> None:
+    await say_poop_top(ctx)
+
+
+@bot.hybrid_command(name="срунытоп", description="Топ-5 по какашкам")
+async def srunytop(ctx: commands.Context) -> None:
+    await say_poop_top(ctx)
 
 
 @bot.event
