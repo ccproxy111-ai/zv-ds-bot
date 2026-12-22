@@ -37,6 +37,8 @@ BALANCES_PATH = os.getenv("BALANCES_PATH", "balances.json").strip() or "balances
 BALANCES_LOCAL_PATH = Path(os.getenv("BALANCES_LOCAL_PATH", "data/balances.json"))
 PROGRESS_PATH = os.getenv("PROGRESS_PATH", "progress.json").strip() or "progress.json"
 PROGRESS_LOCAL_PATH = Path(os.getenv("PROGRESS_LOCAL_PATH", "data/progress.json"))
+COOLDOWNS_PATH = os.getenv("COOLDOWNS_PATH", "cooldowns.json").strip() or "cooldowns.json"
+COOLDOWNS_LOCAL_PATH = Path(os.getenv("COOLDOWNS_LOCAL_PATH", "data/cooldowns.json"))
 REMOTE = bool(GITHUB_TOKEN and "/" in GITHUB_REPO)
 
 CONFIG_SYNC_SECONDS = 5
@@ -738,6 +740,7 @@ class AutoModBot(commands.Bot):
             state_publish_loop.start()
         balances_save_loop.start()
         progress_save_loop.start()
+        cooldowns_save_loop.start()
         maintenance_loop.start()
 
     async def on_ready(self) -> None:
@@ -753,6 +756,8 @@ class AutoModBot(commands.Bot):
                 await load_balances_remote()
             if not PROGRESS_LOADED:
                 await load_progress_remote()
+            if not COOLDOWNS_LOADED:
+                await load_command_cooldowns_remote()
         if not getattr(self, "_commands_synced", False):
             self._commands_synced = True
             for guild in self.guilds:
@@ -790,6 +795,13 @@ class AutoModBot(commands.Bot):
                 save_local_progress()
         except Exception:
             log.exception("Не удалось сохранить прогресс при остановке")
+        try:
+            if REMOTE and COOLDOWNS_LOADED and COOLDOWNS_DIRTY:
+                await save_command_cooldowns_remote()
+            elif not REMOTE and COOLDOWNS_DIRTY:
+                save_local_command_cooldowns()
+        except Exception:
+            log.exception("Не удалось сохранить кулдауны при остановке")
         if self.session is not None:
             await self.session.close()
             self.session = None
@@ -1140,10 +1152,154 @@ async def cleanup_legacy_notice_threads() -> None:
 
 
 COMMAND_COOLDOWNS: dict[tuple[int, int, str], float] = {}
+COOLDOWNS_SHA: str | None = None
+COOLDOWNS_DIRTY = False
+COOLDOWNS_VERSION = 0
+COOLDOWNS_LOADED = not REMOTE
 
 
 def command_cooldown_key(guild: discord.Guild | None, user_id: int, command_name: str) -> tuple[int, int, str]:
     return (guild.id if guild is not None else 0, user_id, command_name.casefold())
+
+
+def normalize_command_cooldowns(raw: Any) -> dict[tuple[int, int, str], float]:
+    out: dict[tuple[int, int, str], float] = {}
+    if not isinstance(raw, dict):
+        return out
+    now = time.time()
+    for gid_raw, users in raw.items():
+        gid = _to_int(gid_raw)
+        if gid is None or not isinstance(users, dict):
+            continue
+        for uid_raw, cmds in users.items():
+            uid = _to_int(uid_raw)
+            if uid is None or not isinstance(cmds, dict):
+                continue
+            for name, deadline_raw in cmds.items():
+                try:
+                    deadline = float(deadline_raw)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(deadline) or deadline <= now:
+                    continue
+                command_name = str(name).strip().casefold()
+                if command_name:
+                    out[(gid, uid, command_name)] = deadline
+    return out
+
+
+def command_cooldowns_to_dict() -> dict[str, dict[str, dict[str, float]]]:
+    out: dict[str, dict[str, dict[str, float]]] = {}
+    now = time.time()
+    for (gid, uid, name), deadline in COMMAND_COOLDOWNS.items():
+        if deadline <= now:
+            continue
+        out.setdefault(str(gid), {}).setdefault(str(uid), {})[name] = round(deadline, 3)
+    return out
+
+
+def load_local_command_cooldowns() -> None:
+    COMMAND_COOLDOWNS.clear()
+    try:
+        if not COOLDOWNS_LOCAL_PATH.exists():
+            return
+        data = json.loads(COOLDOWNS_LOCAL_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        log.warning("Не удалось прочитать %s, кулдауны начинаю с пустых", COOLDOWNS_LOCAL_PATH)
+        return
+    COMMAND_COOLDOWNS.update(normalize_command_cooldowns(data))
+
+
+def save_local_command_cooldowns() -> bool:
+    if REMOTE:
+        return False
+    try:
+        COOLDOWNS_LOCAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = COOLDOWNS_LOCAL_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(command_cooldowns_to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(COOLDOWNS_LOCAL_PATH)
+        return True
+    except OSError:
+        log.exception("Не удалось сохранить локальные кулдауны в %s", COOLDOWNS_LOCAL_PATH)
+        return False
+
+
+def mark_cooldowns_dirty() -> None:
+    global COOLDOWNS_DIRTY, COOLDOWNS_VERSION
+    COOLDOWNS_DIRTY = True
+    COOLDOWNS_VERSION += 1
+    if not REMOTE and save_local_command_cooldowns():
+        COOLDOWNS_DIRTY = False
+
+
+async def load_command_cooldowns_remote() -> None:
+    global COOLDOWNS_SHA, COOLDOWNS_LOADED
+    if bot.store is None:
+        return
+    try:
+        text, sha, _etag, _not_modified = await bot.store.get_file(COOLDOWNS_PATH)
+    except Exception:
+        log.exception("Не удалось прочитать %s из GitHub", COOLDOWNS_PATH)
+        return
+    COOLDOWNS_SHA = sha
+    if text:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            log.error("%s содержит некорректный JSON — оставляю текущие кулдауны", COOLDOWNS_PATH)
+            return
+        COMMAND_COOLDOWNS.clear()
+        COMMAND_COOLDOWNS.update(normalize_command_cooldowns(data))
+    COOLDOWNS_LOADED = True
+    log.info("Кулдауны загружены (активных: %d)", len(COMMAND_COOLDOWNS))
+
+
+async def save_command_cooldowns_remote(force: bool = False) -> bool:
+    global COOLDOWNS_SHA, COOLDOWNS_DIRTY
+    if bot.store is None or not COOLDOWNS_LOADED:
+        return False
+    if not COOLDOWNS_DIRTY and not force:
+        return True
+    version = COOLDOWNS_VERSION
+    text = json.dumps(command_cooldowns_to_dict(), ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    for _attempt in range(2):
+        try:
+            ok = await bot.store.put_file(COOLDOWNS_PATH, text, "Обновление кулдаунов команд", COOLDOWNS_SHA)
+        except Exception:
+            log.exception("Не удалось сохранить кулдауны в GitHub")
+            return False
+        if ok:
+            if COOLDOWNS_VERSION == version:
+                COOLDOWNS_DIRTY = False
+            try:
+                _text, sha, _etag, _not_modified = await bot.store.get_file(COOLDOWNS_PATH)
+                COOLDOWNS_SHA = sha
+            except Exception:
+                pass
+            return True
+        try:
+            _text, sha, _etag, _not_modified = await bot.store.get_file(COOLDOWNS_PATH)
+            COOLDOWNS_SHA = sha
+        except Exception:
+            return False
+    return False
+
+
+@tasks.loop(seconds=BALANCES_SAVE_SECONDS)
+async def cooldowns_save_loop() -> None:
+    try:
+        if not COOLDOWNS_LOADED:
+            if REMOTE:
+                await load_command_cooldowns_remote()
+            return
+        prune_expired_cooldowns()
+        if COOLDOWNS_DIRTY:
+            if REMOTE:
+                await save_command_cooldowns_remote()
+            elif save_local_command_cooldowns():
+                COOLDOWNS_DIRTY = False
+    except Exception:
+        log.exception("Ошибка сохранения кулдаунов")
 
 
 def cooldown_remaining(guild: discord.Guild | None, user_id: int, command_name: str, now: float) -> float:
@@ -1160,10 +1316,13 @@ def cooldown_remaining(guild: discord.Guild | None, user_id: int, command_name: 
 def prune_expired_cooldowns() -> None:
     if not COMMAND_COOLDOWNS:
         return
-    now = time.monotonic()
-    for key in [key for key, deadline in COMMAND_COOLDOWNS.items() if deadline <= now]:
+    now = time.time()
+    expired = [key for key, deadline in COMMAND_COOLDOWNS.items() if deadline <= now]
+    if not expired:
+        return
+    for key in expired:
         COMMAND_COOLDOWNS.pop(key, None)
-
+    mark_cooldowns_dirty()
 
 
 def format_cooldown_left(seconds: float) -> str:
@@ -1199,7 +1358,7 @@ async def check_command_cooldown(ctx: commands.Context) -> bool:
         return True
     if seconds <= 0:
         return True
-    now = time.monotonic()
+    now = time.time()
     left = cooldown_remaining(guild, user.id, command.qualified_name, now)
     if left > 0:
         text = f"⏳ Команда на кулдауне — попробуй через {format_cooldown_left(left)}."
@@ -1216,8 +1375,12 @@ async def check_command_cooldown(ctx: commands.Context) -> bool:
                 pass
         return False
     COMMAND_COOLDOWNS[command_cooldown_key(guild, user.id, command.qualified_name)] = now + seconds
+    mark_cooldowns_dirty()
     return True
 
+
+if not REMOTE:
+    load_local_command_cooldowns()
 
 bot.add_check(check_command_cooldown, call_once=True)
 
@@ -1680,25 +1843,55 @@ CREDIT_MIN = 10
 CREDIT_MAX = 100
 
 
-async def say_balance(ctx: commands.Context) -> None:
+async def say_balance(ctx: commands.Context, target_raw: str = "") -> None:
     if ctx.guild is None:
         await ctx.reply("Эта команда работает только на сервере.")
         return
-    amount = balance_get(ctx.guild.id, ctx.author.id)
+    if not str(target_raw).strip():
+        amount = balance_get(ctx.guild.id, ctx.author.id)
+        await ctx.reply(
+            f"🐵 Твой баланс: **{format_monkeys(amount)}**",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    query = normalize_member_query(target_raw)
+    if not query:
+        await ctx.reply(
+            "🐵 Напиши ник участника: `!бал @ник` или `!бал Ник`",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    member = resolve_member_by_query(ctx.guild, target_raw)
+    if member is None:
+        await ctx.reply(
+            f"🐵 Не нашёл участника «{query[:100]}» на сервере.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    name = discord.utils.escape_markdown(getattr(member, "display_name", None) or member.name)
+    if member.bot:
+        await ctx.reply(
+            f"🤖 У ботов нет обезьянок — **{name}** не в игре!",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    amount = balance_get(ctx.guild.id, member.id)
     await ctx.reply(
-        f"🐵 Твой баланс: **{format_monkeys(amount)}**",
+        f"🐵 Баланс **{name}**: **{format_monkeys(amount)}**",
         allowed_mentions=discord.AllowedMentions.none(),
     )
 
 
-@bot.hybrid_command(name="баланс", description="Показать баланс обезьянок")
-async def balans(ctx: commands.Context) -> None:
-    await say_balance(ctx)
+@bot.hybrid_command(name="баланс", description="Показать баланс обезьянок (свой или участника)")
+@app_commands.describe(target="Ник или @упоминание участника — необязательно")
+async def balans(ctx: commands.Context, *, target: str = "") -> None:
+    await say_balance(ctx, target)
 
 
-@bot.hybrid_command(name="бал", description="Показать баланс обезьянок")
-async def bal(ctx: commands.Context) -> None:
-    await say_balance(ctx)
+@bot.hybrid_command(name="бал", description="Показать баланс обезьянок (свой или участника)")
+@app_commands.describe(target="Ник или @упоминание участника — необязательно")
+async def bal(ctx: commands.Context, *, target: str = "") -> None:
+    await say_balance(ctx, target)
 
 
 async def say_credit(ctx: commands.Context) -> None:
@@ -1775,6 +1968,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("казино", "каз, деп", "🎰", "ставка: удвоить или проиграть"),
     ("балтоп", "баланстоп", "🏆", "топ-5 по обезьянкам"),
     ("кража", "украсть", "🥷", "украсть обезьянок у участника"),
+    ("перевести", "перевод, сбп, перекинуть", "💸", "перевести обезьянок (комиссия 10%)"),
     ("какать", "покакать, срать, посрать", "💩", "покакать и добавить в прогресс"),
     ("топкакунов", "топкакашек, топкакашки, топсрунов, какашкитоп, срунытоп", "💩", "топ-5 по какашкам"),
     ("67", "", "🖕", "грубый мем 67"),
@@ -2211,6 +2405,111 @@ async def krazha(ctx: commands.Context, *, target: str = "") -> None:
 @app_commands.describe(target="Ник или @упоминание участника")
 async def ukrast(ctx: commands.Context, *, target: str = "") -> None:
     await say_steal(ctx, target)
+
+
+TRANSFER_FEE_PERCENT = 10
+TRANSFER_MIN = 2
+
+
+def parse_transfer_amount(raw: str, balance: int) -> tuple[int | None, str]:
+    cleaned = str(raw).strip().replace(" ", "").replace("_", "").replace("ё", "е")
+    word = cleaned.casefold()
+    if word in ("все", "всё"):
+        if balance < TRANSFER_MIN:
+            return None, (
+                f"🐵 Недостаточно обезьянок для перевода: на счету **{format_monkeys(balance)}**,"
+                f" минимум — **{format_monkeys(TRANSFER_MIN)}**."
+            )
+        return balance, ""
+    amount = _to_int(cleaned)
+    if amount is None or amount <= 0:
+        return None, "💸 Напиши сумму числом или `всё`: `!перевести @ник 100` или `!перевести Ник всё`"
+    if amount < TRANSFER_MIN:
+        return None, f"💸 Минимальная сумма перевода — **{format_monkeys(TRANSFER_MIN)}**🐵"
+    if balance < amount:
+        return None, (
+            f"🐵 Недостаточно обезьянок: на счету **{format_monkeys(balance)}**,"
+            f" а перевод — **{format_monkeys(amount)}**."
+        )
+    return amount, ""
+
+
+async def say_transfer(ctx: commands.Context, target_raw: str = "", amount_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    query = normalize_member_query(target_raw)
+    if not query or not str(amount_raw).strip():
+        await ctx.reply(
+            "💸 Напиши, кому и сколько перевести: `!перевести @ник 100` или `!перевести Ник всё`",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    target = resolve_member_by_query(ctx.guild, target_raw)
+    if target is None:
+        await ctx.reply(
+            f"💸 Не нашёл участника «{query[:100]}» на сервере.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    if target.id == ctx.author.id:
+        await ctx.reply("💸 Нельзя перевести обезьянок самому себе! 🙃")
+        return
+    if target.bot:
+        await ctx.reply("💸 Ботам переводить нельзя — у них и так всё есть! 🤖")
+        return
+    balance = balance_get(ctx.guild.id, ctx.author.id)
+    amount, error_text = parse_transfer_amount(amount_raw, balance)
+    if amount is None:
+        await ctx.reply(error_text, allowed_mentions=discord.AllowedMentions.none())
+        return
+    received = amount * (100 - TRANSFER_FEE_PERCENT) // 100
+    if received < 1:
+        received = 1
+    if received > amount:
+        received = amount
+    fee = amount - received
+    sender_name = discord.utils.escape_markdown(getattr(ctx.author, "display_name", None) or ctx.author.name)
+    recipient_name = discord.utils.escape_markdown(getattr(target, "display_name", None) or target.name)
+    new_sender_balance = balance_add(ctx.guild.id, ctx.author.id, -amount)
+    new_recipient_balance = balance_add(ctx.guild.id, target.id, received)
+    embed = discord.Embed(
+        title="💸 Перевод выполнен!",
+        description=(
+            f"**{sender_name}** ➡️ **{recipient_name}**\n"
+            f"💰 Сумма перевода: **{format_monkeys(amount)}**\n"
+            f"🏦 Комиссия {TRANSFER_FEE_PERCENT}%: **{format_monkeys(fee)}**\n"
+            f"📬 Получателю дойдёт: **{format_monkeys(received)}**\n"
+            f"🐵 Твой баланс: **{format_monkeys(new_sender_balance)}**\n"
+            f"💰 Баланс получателя: **{format_monkeys(new_recipient_balance)}**"
+        ),
+        color=discord.Color.green(),
+    )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="перевести", description="Перевести обезьянок участнику (комиссия 10%)")
+@app_commands.describe(target="Ник или @упоминание получателя", amount="Сколько обезьянок или «всё»")
+async def perevesti(ctx: commands.Context, target: str = "", amount: str = "") -> None:
+    await say_transfer(ctx, target, amount)
+
+
+@bot.hybrid_command(name="перевод", description="Перевести обезьянок участнику (комиссия 10%)")
+@app_commands.describe(target="Ник или @упоминание получателя", amount="Сколько обезьянок или «всё»")
+async def perevod(ctx: commands.Context, target: str = "", amount: str = "") -> None:
+    await say_transfer(ctx, target, amount)
+
+
+@bot.hybrid_command(name="сбп", description="Перевести обезьянок участнику (комиссия 10%)")
+@app_commands.describe(target="Ник или @упоминание получателя", amount="Сколько обезьянок или «всё»")
+async def sbp(ctx: commands.Context, target: str = "", amount: str = "") -> None:
+    await say_transfer(ctx, target, amount)
+
+
+@bot.hybrid_command(name="перекинуть", description="Перевести обезьянок участнику (комиссия 10%)")
+@app_commands.describe(target="Ник или @упоминание получателя", amount="Сколько обезьянок или «всё»")
+async def perekinut(ctx: commands.Context, target: str = "", amount: str = "") -> None:
+    await say_transfer(ctx, target, amount)
 
 
 @bot.event
