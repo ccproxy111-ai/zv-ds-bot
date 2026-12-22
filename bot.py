@@ -246,6 +246,7 @@ def guild_config(guild_id: int) -> dict[str, Any]:
 
 BALANCES: dict[str, dict[str, int]] = {}
 BALANCES_SHA: str | None = None
+BALANCES_ETAG: str | None = None
 BALANCES_DIRTY = False
 BALANCES_VERSION = 0
 BALANCES_LOADED = not REMOTE
@@ -277,7 +278,7 @@ def normalize_balances(raw: Any) -> dict[str, dict[str, int]]:
         clean: dict[str, int] = {}
         for uid, value in users.items():
             number = _to_int(value)
-            if number is not None and number > 0:
+            if number is not None and number != 0:
                 clean[str(uid)] = number
         if clean:
             out[str(gid)] = clean
@@ -318,12 +319,15 @@ def balance_get(guild_id: int, user_id: int) -> int:
     return BALANCES.get(str(guild_id), {}).get(str(user_id), 0)
 
 
-def balance_add(guild_id: int, user_id: int, amount: int) -> int:
+def balance_add(guild_id: int, user_id: int, amount: int, allow_negative: bool = False) -> int:
     global BALANCES_DIRTY, BALANCES_VERSION
     gid, uid = str(guild_id), str(user_id)
     users = BALANCES.setdefault(gid, {})
-    new_value = max(0, users.get(uid, 0) + int(amount))
-    if new_value > 0:
+    current = users.get(uid, 0)
+    new_value = current + int(amount)
+    if new_value < 0 and not allow_negative and current >= 0:
+        new_value = 0
+    if new_value != 0:
         users[uid] = new_value
     else:
         users.pop(uid, None)
@@ -347,15 +351,16 @@ def balance_top(guild_id: int, limit: int = 5) -> list[tuple[int, int]]:
 
 
 async def load_balances_remote() -> None:
-    global BALANCES_SHA, BALANCES_LOADED
+    global BALANCES_SHA, BALANCES_LOADED, BALANCES_ETAG
     if bot.store is None:
         return
     try:
-        text, sha, _etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
+        text, sha, etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
     except Exception:
         log.exception("Не удалось прочитать %s из GitHub", BALANCES_PATH)
         return
     BALANCES_SHA = sha
+    BALANCES_ETAG = etag
     if text:
         try:
             data = json.loads(text)
@@ -369,7 +374,7 @@ async def load_balances_remote() -> None:
 
 
 async def save_balances_remote(force: bool = False) -> bool:
-    global BALANCES_SHA, BALANCES_DIRTY
+    global BALANCES_SHA, BALANCES_DIRTY, BALANCES_ETAG
     if bot.store is None or not BALANCES_LOADED:
         return False
     if not BALANCES_DIRTY and not force:
@@ -386,17 +391,49 @@ async def save_balances_remote(force: bool = False) -> bool:
             if BALANCES_VERSION == version:
                 BALANCES_DIRTY = False
             try:
-                _text, sha, _etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
+                _text, sha, etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
                 BALANCES_SHA = sha
+                BALANCES_ETAG = etag
             except Exception:
                 pass
             return True
         try:
-            _text, sha, _etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
+            _text, sha, etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
             BALANCES_SHA = sha
+            BALANCES_ETAG = etag
         except Exception:
             return False
     return False
+
+
+async def refresh_balances_remote() -> None:
+    """Подхватывает изменения balances.json, сделанные с сайта (например, правка балансов)."""
+    global BALANCES_SHA, BALANCES_ETAG
+    if bot.store is None or not BALANCES_LOADED or BALANCES_DIRTY:
+        return
+    try:
+        text, sha, etag, not_modified = await bot.store.get_file(BALANCES_PATH, BALANCES_ETAG)
+    except Exception:
+        log.exception("Не удалось обновить балансы из GitHub")
+        return
+    if etag:
+        BALANCES_ETAG = etag
+    if not_modified or sha is None or sha == BALANCES_SHA:
+        return
+    if not text:
+        BALANCES_SHA = sha
+        return
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        log.error("%s содержит некорректный JSON — оставляю текущие балансы", BALANCES_PATH)
+        return
+    fresh = normalize_balances(data)
+    if fresh != BALANCES:
+        BALANCES.clear()
+        BALANCES.update(fresh)
+        log.info("Балансы обновлены из GitHub (изменения с сайта)")
+    BALANCES_SHA = sha
 
 
 @tasks.loop(seconds=BALANCES_SAVE_SECONDS)
@@ -413,6 +450,8 @@ async def balances_save_loop() -> None:
             else:
                 if save_local_balances():
                     BALANCES_DIRTY = False
+        elif REMOTE:
+            await refresh_balances_remote()
     except Exception:
         log.exception("Ошибка сохранения балансов")
 
@@ -876,7 +915,14 @@ def build_state_core() -> dict[str, Any]:
             }
             for ch in sorted(guild.text_channels, key=lambda c: (c.position, c.name))
         ]
-        guilds.append({"id": str(guild.id), "name": guild.name, "channels": channels})
+        members = [
+            {"id": str(m.id), "name": m.display_name or m.name}
+            for m in sorted(
+                (x for x in guild.members if not x.bot),
+                key=lambda x: (x.display_name or x.name).lower(),
+            )
+        ]
+        guilds.append({"id": str(guild.id), "name": guild.name, "channels": channels, "members": members})
     user = bot.user
     return {
         "bot": {"id": str(user.id) if user else None, "tag": str(user) if user else None},
@@ -1287,6 +1333,7 @@ async def save_command_cooldowns_remote(force: bool = False) -> bool:
 
 @tasks.loop(seconds=BALANCES_SAVE_SECONDS)
 async def cooldowns_save_loop() -> None:
+    global COOLDOWNS_DIRTY
     try:
         if not COOLDOWNS_LOADED:
             if REMOTE:
@@ -1976,21 +2023,115 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+HELP_PAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("🎮 Развлечения", ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "67")),
+    ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "перевести")),
+    ("🎰 Казино, 💩 какашки и прочее", ("казино", "какать", "топкакунов", "команды")),
+)
+
+
+def _help_row_line(row: tuple[str, str, str, str]) -> str:
+    name, aliases, emoji, description = row
+    alias_text = f" ({aliases})" if aliases else ""
+    return f"{emoji} **!{name}**{alias_text} — {description}"
+
+
+def help_pages() -> list[tuple[str, list[tuple[str, str, str, str]]]]:
+    rows_by_name = {row[0]: row for row in HELP_COMMANDS}
+    used: set[str] = set()
+    pages: list[tuple[str, list[tuple[str, str, str, str]]]] = []
+    for title, names in HELP_PAGES:
+        rows = []
+        for n in names:
+            row = rows_by_name.get(n)
+            if row is not None and n not in used:
+                rows.append(row)
+                used.add(n)
+        if rows:
+            pages.append((title, rows))
+    rest = [row for row in HELP_COMMANDS if row[0] not in used]
+    if rest:
+        if pages:
+            title, rows = pages[-1]
+            pages[-1] = (title, rows + rest)
+        else:
+            pages.append(("📖 Команды", rest))
+    return pages
+
+
 def build_help_text() -> str:
     lines = ['Команды также работают через "/"', ""]
-    for name, aliases, emoji, description in HELP_COMMANDS:
-        alias_text = f" ({aliases})" if aliases else ""
-        lines.append(f"{emoji} **!{name}**{alias_text} — {description}")
+    for row in HELP_COMMANDS:
+        lines.append(_help_row_line(row))
     return "\n".join(lines)
 
 
-async def say_help(ctx: commands.Context) -> None:
+def build_help_embed(page: int = 0) -> discord.Embed:
+    pages = help_pages()
+    total = len(pages)
+    index = max(0, min(total - 1, int(page)))
+    title, rows = pages[index]
+    lines = ['Команды также работают через "/"', "", f"**{title}**", ""]
+    for row in rows:
+        lines.append(_help_row_line(row))
     embed = discord.Embed(
         title="📖 Команды бота",
-        description=build_help_text(),
+        description="\n".join(lines),
         color=discord.Color.blurple(),
     )
-    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    embed.set_footer(text=f"Страница {index + 1} из {total} · листай кнопками")
+    return embed
+
+
+class HelpPagesView(discord.ui.View):
+    def __init__(self, author_id: int | None = None, page: int = 0) -> None:
+        super().__init__(timeout=600)
+        self.author_id = author_id
+        self.page = page
+        self.prev_button = discord.ui.Button(label="⬅ Назад", style=discord.ButtonStyle.secondary)
+        self.page_button = discord.ui.Button(label="", style=discord.ButtonStyle.primary, disabled=True)
+        self.next_button = discord.ui.Button(label="Вперёд ➡", style=discord.ButtonStyle.secondary)
+        self.prev_button.callback = self.on_prev
+        self.next_button.callback = self.on_next
+        self.add_item(self.prev_button)
+        self.add_item(self.page_button)
+        self.add_item(self.next_button)
+        self.sync()
+
+    def sync(self) -> None:
+        total = len(help_pages())
+        self.page = max(0, min(total - 1, self.page))
+        self.prev_button.disabled = self.page <= 0
+        self.next_button.disabled = self.page >= total - 1
+        self.page_button.label = f"Страница {self.page + 1} / {total}"
+
+    async def _check_author(self, interaction: discord.Interaction) -> bool:
+        if self.author_id is not None and interaction.user.id != self.author_id:
+            try:
+                await interaction.response.send_message("Эту справку листает тот, кто её вызвал 🙂", ephemeral=True)
+            except discord.HTTPException:
+                pass
+            return False
+        return True
+
+    async def on_prev(self, interaction: discord.Interaction) -> None:
+        if not await self._check_author(interaction):
+            return
+        self.page -= 1
+        self.sync()
+        await interaction.response.edit_message(embed=build_help_embed(self.page), view=self)
+
+    async def on_next(self, interaction: discord.Interaction) -> None:
+        if not await self._check_author(interaction):
+            return
+        self.page += 1
+        self.sync()
+        await interaction.response.edit_message(embed=build_help_embed(self.page), view=self)
+
+
+async def say_help(ctx: commands.Context) -> None:
+    view = HelpPagesView(getattr(ctx.author, "id", None), 0)
+    await ctx.reply(embed=build_help_embed(0), view=view, allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="команды", description="Список всех команд")
@@ -2001,6 +2142,8 @@ async def komandy(ctx: commands.Context) -> None:
 CASINO_MIN_BET = 10
 CASINO_MAX_BET = 100000
 CASINO_WIN_CHANCE = 0.4
+CASINO_POLICE_CHANCE = 0.035
+CASINO_POLICE_FINE = 1000
 
 
 async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
@@ -2044,6 +2187,19 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
+    if random.random() < CASINO_POLICE_CHANCE:
+        new_balance = balance_add(ctx.guild.id, ctx.author.id, -CASINO_POLICE_FINE, allow_negative=True)
+        embed = discord.Embed(
+            title="🚔 Полиция! Нелегальное казино",
+            description=(
+                "На месте казино оказались полицейские! 👮 Они заметили, что ты играешь в нелегальное казино.\n"
+                f"💸 Штраф: **{format_monkeys(CASINO_POLICE_FINE)}**\n"
+                f"🐵 Твой баланс: **{format_monkeys(new_balance)}**"
+            ),
+            color=discord.Color.dark_blue(),
+        )
+        await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        return
     win = random.random() < CASINO_WIN_CHANCE
     new_balance = balance_add(ctx.guild.id, ctx.author.id, bet if win else -bet)
     if win:
