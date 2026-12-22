@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-22T17:35:09+00:00",
+  "updated_at": "2026-12-22T18:51:33+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -69,6 +69,12 @@
   ],
   "commands": [
     {
+      "name": "67",
+      "description": "Грубый мем 67 (осторожно, очень грубо)",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "бал",
       "description": "Показать баланс обезьянок",
       "prefix": true,
@@ -131,6 +137,12 @@
     {
       "name": "команды",
       "description": "Список всех команд",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "кража",
+      "description": "Украсть от 5% до 20% обезьянок у участника",
       "prefix": true,
       "slash": true
     },
@@ -221,6 +233,12 @@
     {
       "name": "топсрунов",
       "description": "Топ-5 по какашкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "украсть",
+      "description": "Украсть от 5% до 20% обезьянок у участника",
       "prefix": true,
       "slash": true
     },
