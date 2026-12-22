@@ -665,16 +665,17 @@
   // Commands are grouped into categories: commands doing the same thing live together.
   // Unknown/future commands fall into the "other" category automatically.
   var COMMAND_CATEGORIES = [
-    { id: 'greeting', icon: '👋', title: 'Приветствие', sub: 'здороваются с участником', members: ['hi', 'привет'] },
-    { id: 'who', icon: '🎲', title: 'Случайный выбор', sub: 'выбирают случайного человека с сервера', members: ['кто', 'who'] },
-    { id: 'im', icon: '💯', title: 'Случайный процент', sub: 'отвечают фразой с процентом', members: ['im', 'я'] },
-    { id: 'quotes', icon: '📜', title: 'Цитаты', sub: 'показывают случайные цитаты с сервера', members: ['цитата', 'quote'] },
-    { id: 'predictions', icon: '🔮', title: 'Предсказания', sub: 'предсказывают, что будет дальше', members: ['предсказание', 'prediction'] },
-    { id: 'random', icon: '🎯', title: 'Рандом', sub: 'отвечают «✅ - да» или «❌ - нет» 50 на 50', members: ['рандом', 'random'] },
-    { id: 'probability', icon: '🎲', title: 'Вероятность', sub: 'считают случайную вероятность 1-100% для фразы', members: ['вероятность', 'probability'] },
-    { id: 'currency', icon: '🐵', title: 'Валюта — обезьянки', sub: 'баланс, заработок от 10 до 100 обезьянок и топ-5', members: ['кредит', 'credit', 'баланс', 'бал', 'balance', 'bal', 'балтоп', 'баланстоп', 'baltop', 'balancetop'] },
-    { id: 'casino', icon: '🎰', title: 'Казино', sub: 'ставка: удвоить или проиграть', members: ['казино', 'каз', 'деп', 'casino', 'cas', 'dep'] },
-    { id: 'help', icon: '📖', title: 'Справка', sub: 'список всех команд', members: ['команды', 'comands'] }
+    { id: 'greeting', icon: '👋', title: 'Приветствие', sub: 'здороваются с участником', members: ['привет'] },
+    { id: 'who', icon: '🎲', title: 'Случайный выбор', sub: 'выбирают случайного человека с сервера', members: ['кто'] },
+    { id: 'im', icon: '💯', title: 'Случайный процент', sub: 'отвечают фразой с процентом', members: ['я'] },
+    { id: 'quotes', icon: '📜', title: 'Цитаты', sub: 'показывают случайные цитаты с сервера', members: ['цитата'] },
+    { id: 'predictions', icon: '🔮', title: 'Предсказания', sub: 'предсказывают, что будет дальше', members: ['предсказание'] },
+    { id: 'random', icon: '🎯', title: 'Рандом', sub: 'отвечают «✅ - да» или «❌ - нет» 50 на 50', members: ['рандом'] },
+    { id: 'probability', icon: '🎲', title: 'Вероятность', sub: 'считают случайную вероятность 1-100% для фразы', members: ['вероятность'] },
+    { id: 'currency', icon: '🐵', title: 'Валюта — обезьянки', sub: 'баланс, заработок, работа, работа с премией и топ-5', members: ['баланс', 'бал', 'кредит', 'работа', 'работать', 'балтоп', 'баланстоп'] },
+    { id: 'casino', icon: '🎰', title: 'Казино', sub: 'ставка: удвоить или проиграть', members: ['казино', 'каз', 'деп'] },
+    { id: 'poop', icon: '💩', title: 'Какашки', sub: 'какают и собирают прогресс по какашкам', members: ['какать', 'покакать', 'срать', 'посрать', 'топкакунов', 'топкакашек', 'топкакашки', 'топсрунов', 'какашкитоп', 'срунытоп'] },
+    { id: 'help', icon: '📖', title: 'Справка', sub: 'список всех команд', members: ['команды'] }
   ];
   var OTHER_CATEGORY = { id: 'other', icon: '🧩', title: 'Остальные команды', sub: 'новые и пока не разложенные по категориям' };
   var CD_RANGE_MAX = 300;
