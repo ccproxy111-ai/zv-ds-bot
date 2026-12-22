@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-22T15:27:17+00:00",
+  "updated_at": "2026-12-22T15:43:47+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -93,8 +93,32 @@
       "slash": true
     },
     {
+      "name": "cas",
+      "description": "Казино: 40% — удвоить ставку, 60% — проиграть",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "casino",
+      "description": "Казино: 40% — удвоить ставку, 60% — проиграть",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "comands",
+      "description": "Список всех команд",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "credit",
       "description": "Получить от 10 до 100 обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "dep",
+      "description": "Казино: 40% — удвоить ставку, 60% — проиграть",
       "prefix": true,
       "slash": true
     },
@@ -167,6 +191,30 @@
     {
       "name": "вероятность",
       "description": "Случайная вероятность 1-100% для фразы",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "деп",
+      "description": "Казино: 40% — удвоить ставку, 60% — проиграть",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "каз",
+      "description": "Казино: 40% — удвоить ставку, 60% — проиграть",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "казино",
+      "description": "Казино: 40% — удвоить ставку, 60% — проиграть",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "команды",
+      "description": "Список всех команд",
       "prefix": true,
       "slash": true
     },
