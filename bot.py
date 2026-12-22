@@ -1457,8 +1457,10 @@ async def say_who(ctx: commands.Context, phrase: str = "") -> None:
         await ctx.reply("Не нашёл участников на сервере.")
         return
     text = phrase.strip()[:1800]
-    answer = f"{member.mention} - {text}" if text else member.mention
-    await ctx.reply(answer)
+    name = discord.utils.escape_markdown(getattr(member, "display_name", None) or member.name)
+    label = f"__**{name}**__"
+    answer = f"{label} - {text}" if text else label
+    await ctx.reply(answer, allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="кто", description="Выбрать случайного участника сервера")
