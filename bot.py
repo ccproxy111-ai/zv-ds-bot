@@ -1636,6 +1636,147 @@ async def balanstrop_ru(ctx: commands.Context) -> None:
     await say_baltop(ctx)
 
 
+HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
+    # (команда, вариации, эмодзи, краткое описание)
+    ("hi", "привет", "👋", "поздороваться"),
+    ("кто", "who", "🎯", "случайный участник"),
+    ("im", "я", "💯", "случайный процент"),
+    ("цитата", "quote", "📜", "случайная цитата"),
+    ("предсказание", "prediction", "🔮", "случайное предсказание"),
+    ("рандом", "random", "🎲", "да или нет"),
+    ("вероятность", "probability", "📊", "вероятность фразы"),
+    ("баланс", "бал, balance, bal", "🐵", "баланс обезьянок"),
+    ("кредит", "credit", "🎁", "получить 10–100 обезьянок"),
+    ("казино", "каз, деп, casino, cas, dep", "🎰", "ставка: 40% — x2, 60% — мимо"),
+    ("балтоп", "баланстоп, baltop, balancetop", "🏆", "топ-5 по обезьянкам"),
+    ("команды", "comands", "📖", "список команд"),
+)
+
+
+def build_help_text() -> str:
+    lines = ['Команды также работают через "/"', ""]
+    for name, aliases, emoji, description in HELP_COMMANDS:
+        alias_text = f" ({aliases})" if aliases else ""
+        lines.append(f"{emoji} **!{name}**{alias_text} — {description}")
+    return "\n".join(lines)
+
+
+async def say_help(ctx: commands.Context) -> None:
+    embed = discord.Embed(
+        title="📖 Команды бота",
+        description=build_help_text(),
+        color=discord.Color.blurple(),
+    )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="команды", description="Список всех команд")
+async def komandy(ctx: commands.Context) -> None:
+    await say_help(ctx)
+
+
+@bot.hybrid_command(name="comands", description="Список всех команд")
+async def comands(ctx: commands.Context) -> None:
+    await say_help(ctx)
+
+
+CASINO_MIN_BET = 10
+CASINO_MAX_BET = 100000
+CASINO_WIN_CHANCE = 0.4
+
+
+async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    cleaned = str(bet_raw).strip().replace(" ", "").replace("_", "").replace("ё", "е")
+    bet = _to_int(cleaned)
+    if bet is None or bet <= 0:
+        await ctx.reply(
+            f"🎰 Напиши ставку: `!каз 50` (от {CASINO_MIN_BET} до {CASINO_MAX_BET} обезьянок🐵)",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    if bet < CASINO_MIN_BET:
+        await ctx.reply(
+            f"🎰 Минимальная ставка — **{format_monkeys(CASINO_MIN_BET)}**🐵",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    if bet > CASINO_MAX_BET:
+        await ctx.reply(
+            f"🎰 Максимальная ставка — **{format_monkeys(CASINO_MAX_BET)}**🐵",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    balance = balance_get(ctx.guild.id, ctx.author.id)
+    if balance < bet:
+        await ctx.reply(
+            f"🐵 Недостаточно обезьянок: на счету **{format_monkeys(balance)}**, а ставка — **{format_monkeys(bet)}**.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    win = random.random() < CASINO_WIN_CHANCE
+    new_balance = balance_add(ctx.guild.id, ctx.author.id, bet if win else -bet)
+    if win:
+        embed = discord.Embed(
+            title="🎉 Победа в казино!",
+            description=(
+                f"🎰 Ставка: **{format_monkeys(bet)}**\n"
+                f"💰 Выигрыш: **+{format_monkeys(bet)}** (x2)\n"
+                f"🐵 Баланс: **{format_monkeys(new_balance)}**"
+            ),
+            color=discord.Color.gold(),
+        )
+    else:
+        embed = discord.Embed(
+            title="💀 Проигрыш в казино",
+            description=(
+                f"🎰 Ставка: **{format_monkeys(bet)}**\n"
+                f"😢 Ставка сгорела\n"
+                f"🐵 Баланс: **{format_monkeys(new_balance)}**"
+            ),
+            color=discord.Color.red(),
+        )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="казино", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+async def kazino(ctx: commands.Context, *, bet: str = "") -> None:
+    await say_casino(ctx, bet)
+
+
+@bot.hybrid_command(name="каз", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+async def kaz(ctx: commands.Context, *, bet: str = "") -> None:
+    await say_casino(ctx, bet)
+
+
+@bot.hybrid_command(name="деп", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+async def dep(ctx: commands.Context, *, bet: str = "") -> None:
+    await say_casino(ctx, bet)
+
+
+@bot.hybrid_command(name="casino", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+async def casino(ctx: commands.Context, *, bet: str = "") -> None:
+    await say_casino(ctx, bet)
+
+
+@bot.hybrid_command(name="cas", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+async def cas(ctx: commands.Context, *, bet: str = "") -> None:
+    await say_casino(ctx, bet)
+
+
+@bot.hybrid_command(name="dep", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
+async def dep_en(ctx: commands.Context, *, bet: str = "") -> None:
+    await say_casino(ctx, bet)
+
+
 @bot.event
 async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
     if isinstance(error, commands.CheckFailure):
