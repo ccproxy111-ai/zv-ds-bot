@@ -33,10 +33,13 @@ GITHUB_REPO = os.getenv("GITHUB_REPO", "").strip().strip("/")
 GITHUB_BRANCH = os.getenv("GITHUB_BRANCH", "main").strip() or "main"
 SETTINGS_PATH = os.getenv("SETTINGS_PATH", "settings.json").strip() or "settings.json"
 STATE_PATH = os.getenv("STATE_PATH", "state.json").strip() or "state.json"
+BALANCES_PATH = os.getenv("BALANCES_PATH", "balances.json").strip() or "balances.json"
+BALANCES_LOCAL_PATH = Path(os.getenv("BALANCES_LOCAL_PATH", "data/balances.json"))
 REMOTE = bool(GITHUB_TOKEN and "/" in GITHUB_REPO)
 
 CONFIG_SYNC_SECONDS = 5
 STATE_PUBLISH_SECONDS = 60
+BALANCES_SAVE_SECONDS = 5
 NOTICE_LIFETIME = 10.0
 NOTICE_THREAD_NAME = "Уведомление"
 NOTICE_THREADS: dict[tuple[int, int], int] = {}
@@ -237,6 +240,179 @@ def guild_config(guild_id: int) -> dict[str, Any]:
     return cfg
 
 
+BALANCES: dict[str, dict[str, int]] = {}
+BALANCES_SHA: str | None = None
+BALANCES_DIRTY = False
+BALANCES_VERSION = 0
+BALANCES_LOADED = not REMOTE
+
+
+def monkey_word(amount: int) -> str:
+    n = abs(int(amount)) % 100
+    if 11 <= n <= 14:
+        return "обезьянок"
+    last = n % 10
+    if last == 1:
+        return "обезьянка"
+    if 2 <= last <= 4:
+        return "обезьянки"
+    return "обезьянок"
+
+
+def format_monkeys(amount: int) -> str:
+    return f"{amount} {monkey_word(amount)}"
+
+
+def normalize_balances(raw: Any) -> dict[str, dict[str, int]]:
+    out: dict[str, dict[str, int]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for gid, users in raw.items():
+        if not isinstance(users, dict):
+            continue
+        clean: dict[str, int] = {}
+        for uid, value in users.items():
+            number = _to_int(value)
+            if number is not None and number > 0:
+                clean[str(uid)] = number
+        if clean:
+            out[str(gid)] = clean
+    return out
+
+
+def load_local_balances() -> None:
+    BALANCES.clear()
+    try:
+        if not BALANCES_LOCAL_PATH.exists():
+            return
+        data = json.loads(BALANCES_LOCAL_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        log.warning("Не удалось прочитать %s, балансы начинаю с пустых", BALANCES_LOCAL_PATH)
+        return
+    BALANCES.update(normalize_balances(data))
+
+
+def save_local_balances() -> bool:
+    if REMOTE:
+        return False
+    try:
+        BALANCES_LOCAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = BALANCES_LOCAL_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(BALANCES, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(BALANCES_LOCAL_PATH)
+        return True
+    except OSError:
+        log.exception("Не удалось сохранить локальные балансы в %s", BALANCES_LOCAL_PATH)
+        return False
+
+
+if not REMOTE:
+    load_local_balances()
+
+
+def balance_get(guild_id: int, user_id: int) -> int:
+    return BALANCES.get(str(guild_id), {}).get(str(user_id), 0)
+
+
+def balance_add(guild_id: int, user_id: int, amount: int) -> int:
+    global BALANCES_DIRTY, BALANCES_VERSION
+    gid, uid = str(guild_id), str(user_id)
+    users = BALANCES.setdefault(gid, {})
+    new_value = max(0, users.get(uid, 0) + int(amount))
+    if new_value > 0:
+        users[uid] = new_value
+    else:
+        users.pop(uid, None)
+    BALANCES_DIRTY = True
+    BALANCES_VERSION += 1
+    if not REMOTE:
+        save_local_balances()
+        BALANCES_DIRTY = False
+    return new_value
+
+
+def balance_top(guild_id: int, limit: int = 5) -> list[tuple[int, int]]:
+    users = BALANCES.get(str(guild_id), {})
+    rows: list[tuple[int, int]] = []
+    for uid_raw, amount in users.items():
+        uid = _to_int(uid_raw)
+        if uid is not None and amount > 0:
+            rows.append((uid, amount))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return rows[:limit]
+
+
+async def load_balances_remote() -> None:
+    global BALANCES_SHA, BALANCES_LOADED
+    if bot.store is None:
+        return
+    try:
+        text, sha, _etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
+    except Exception:
+        log.exception("Не удалось прочитать %s из GitHub", BALANCES_PATH)
+        return
+    BALANCES_SHA = sha
+    if text:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            log.error("%s содержит некорректный JSON — оставляю текущие балансы", BALANCES_PATH)
+            return
+        BALANCES.clear()
+        BALANCES.update(normalize_balances(data))
+    BALANCES_LOADED = True
+    log.info("Балансы загружены (серверов: %d)", len(BALANCES))
+
+
+async def save_balances_remote(force: bool = False) -> bool:
+    global BALANCES_SHA, BALANCES_DIRTY
+    if bot.store is None or not BALANCES_LOADED:
+        return False
+    if not BALANCES_DIRTY and not force:
+        return True
+    version = BALANCES_VERSION
+    text = json.dumps(BALANCES, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    for _attempt in range(2):
+        try:
+            ok = await bot.store.put_file(BALANCES_PATH, text, "Обновление балансов обезьянок", BALANCES_SHA)
+        except Exception:
+            log.exception("Не удалось сохранить балансы в GitHub")
+            return False
+        if ok:
+            if BALANCES_VERSION == version:
+                BALANCES_DIRTY = False
+            try:
+                _text, sha, _etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
+                BALANCES_SHA = sha
+            except Exception:
+                pass
+            return True
+        try:
+            _text, sha, _etag, _not_modified = await bot.store.get_file(BALANCES_PATH)
+            BALANCES_SHA = sha
+        except Exception:
+            return False
+    return False
+
+
+@tasks.loop(seconds=BALANCES_SAVE_SECONDS)
+async def balances_save_loop() -> None:
+    global BALANCES_DIRTY
+    try:
+        if not BALANCES_LOADED:
+            if REMOTE:
+                await load_balances_remote()
+            return
+        if BALANCES_DIRTY:
+            if REMOTE:
+                await save_balances_remote()
+            else:
+                if save_local_balances():
+                    BALANCES_DIRTY = False
+    except Exception:
+        log.exception("Ошибка сохранения балансов")
+
+
 def _replace_config(data: Any) -> None:
     CONFIG.clear()
     if isinstance(data, dict):
@@ -366,7 +542,7 @@ class AutoModBot(commands.Bot):
         intents = discord.Intents.default()
         intents.message_content = True
         intents.members = True
-        super().__init__(command_prefix="!", intents=intents, help_command=None)
+        super().__init__(command_prefix="!", intents=intents, help_command=None, max_messages=None)
         self.session: aiohttp.ClientSession | None = None
         self.store: GitHubStore | None = None
         self.last_settings_sha: str | None = None
@@ -385,6 +561,8 @@ class AutoModBot(commands.Bot):
         if REMOTE:
             config_sync_loop.start()
             state_publish_loop.start()
+        balances_save_loop.start()
+        maintenance_loop.start()
 
     async def on_ready(self) -> None:
         log.info(
@@ -395,6 +573,8 @@ class AutoModBot(commands.Bot):
         )
         if REMOTE:
             await publish_state_once()
+            if not BALANCES_LOADED:
+                await load_balances_remote()
         if not getattr(self, "_commands_synced", False):
             self._commands_synced = True
             for guild in self.guilds:
@@ -418,6 +598,13 @@ class AutoModBot(commands.Bot):
         self.last_state_core = None
 
     async def close(self) -> None:
+        try:
+            if REMOTE and BALANCES_LOADED and BALANCES_DIRTY:
+                await save_balances_remote()
+            elif not REMOTE and BALANCES_DIRTY:
+                save_local_balances()
+        except Exception:
+            log.exception("Не удалось сохранить балансы при остановке")
         if self.session is not None:
             await self.session.close()
             self.session = None
@@ -527,6 +714,15 @@ async def state_publish_loop() -> None:
         await publish_state_once()
     except Exception:
         log.exception("Ошибка публикации состояния в GitHub")
+
+
+@tasks.loop(seconds=60)
+async def maintenance_loop() -> None:
+    try:
+        prune_expired_cooldowns()
+        prune_quote_caches()
+    except Exception:
+        log.exception("Ошибка обслуживания кэшей")
 
 
 async def log_deletion(message: discord.Message, reasons: list[str], deleted: bool) -> None:
@@ -678,6 +874,8 @@ async def delete_notice_thread_later(
     finally:
         if NOTICE_THREADS.get(key) == thread.id:
             NOTICE_THREADS.pop(key, None)
+            NOTICE_THREAD_GENERATIONS.pop(key, None)
+            NOTICE_LOCKS.pop(key, None)
         if NOTICE_DELETE_TASKS.get(key) is asyncio.current_task():
             NOTICE_DELETE_TASKS.pop(key, None)
 
@@ -772,6 +970,15 @@ def cooldown_remaining(guild: discord.Guild | None, user_id: int, command_name: 
         COMMAND_COOLDOWNS.pop(key, None)
         return 0.0
     return deadline - now
+
+
+def prune_expired_cooldowns() -> None:
+    if not COMMAND_COOLDOWNS:
+        return
+    now = time.monotonic()
+    for key in [key for key, deadline in COMMAND_COOLDOWNS.items() if deadline <= now]:
+        COMMAND_COOLDOWNS.pop(key, None)
+
 
 
 def format_cooldown_left(seconds: float) -> str:
@@ -895,6 +1102,7 @@ QUOTE_SCAN_LIMIT = 300
 QUOTE_DEEP_SCAN_LIMIT = 1500
 QUOTE_RECENT_LIMIT = 400
 QUOTE_CACHE_TTL = 120.0
+QUOTE_POOL_MAX = 8
 
 
 class QuoteEntry(NamedTuple):
@@ -1051,8 +1259,19 @@ async def quote_entries(guild: discord.Guild, target: discord.Member | None) -> 
         pool = QuotePool()
         pool.items = entries
         pool.fetched_at = now
+        if len(QUOTE_POOLS) >= QUOTE_POOL_MAX:
+            oldest_key = min(QUOTE_POOLS, key=lambda k: QUOTE_POOLS[k].fetched_at)
+            QUOTE_POOLS.pop(oldest_key, None)
         QUOTE_POOLS[key] = pool
         return entries
+
+
+def prune_quote_caches(now: float | None = None) -> None:
+    loop_time = now if now is not None else asyncio.get_running_loop().time()
+    stale = [k for k, pool in QUOTE_POOLS.items() if loop_time - pool.fetched_at > QUOTE_CACHE_TTL * 2]
+    for key in stale:
+        QUOTE_POOLS.pop(key, None)
+        QUOTE_RECENT.pop(key, None)
 
 
 def choose_unrepeated(candidates: list[QuoteEntry], recent: deque[int]) -> QuoteEntry | None:
@@ -1306,6 +1525,115 @@ async def veroyatnost(ctx: commands.Context, *, phrase: str = "") -> None:
 @app_commands.describe(phrase="Фраза, для которой нужна вероятность")
 async def probability(ctx: commands.Context, *, phrase: str = "") -> None:
     await say_probability(ctx, phrase)
+
+
+CREDIT_MIN = 10
+CREDIT_MAX = 100
+
+
+async def say_balance(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    amount = balance_get(ctx.guild.id, ctx.author.id)
+    await ctx.reply(
+        f"🐵 Твой баланс: **{format_monkeys(amount)}**",
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.hybrid_command(name="баланс", description="Показать баланс обезьянок")
+async def balans(ctx: commands.Context) -> None:
+    await say_balance(ctx)
+
+
+@bot.hybrid_command(name="бал", description="Показать баланс обезьянок")
+async def bal(ctx: commands.Context) -> None:
+    await say_balance(ctx)
+
+
+@bot.hybrid_command(name="balance", description="Показать баланс обезьянок")
+async def balance(ctx: commands.Context) -> None:
+    await say_balance(ctx)
+
+
+@bot.hybrid_command(name="bal", description="Показать баланс обезьянок")
+async def bal_en(ctx: commands.Context) -> None:
+    await say_balance(ctx)
+
+
+async def say_credit(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    amount = random.randint(CREDIT_MIN, CREDIT_MAX)
+    total = balance_add(ctx.guild.id, ctx.author.id, amount)
+    await ctx.reply(
+        f"🐵 Ты получил **+{format_monkeys(amount)}**! Теперь на счету: **{format_monkeys(total)}**",
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.hybrid_command(name="кредит", description="Получить от 10 до 100 обезьянок")
+async def kredit(ctx: commands.Context) -> None:
+    await say_credit(ctx)
+
+
+@bot.hybrid_command(name="credit", description="Получить от 10 до 100 обезьянок")
+async def credit(ctx: commands.Context) -> None:
+    await say_credit(ctx)
+
+
+def build_baltop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]]) -> discord.Embed:
+    embed = discord.Embed(
+        title="🏆 Топ-5 — обезьянки 🐵",
+        color=discord.Color.gold(),
+    )
+    medals = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣")
+    lines: list[str] = []
+    for index, (user_id, amount) in enumerate(rows[:5]):
+        member = guild.get_member(user_id) if guild is not None else None
+        name = ""
+        if member is not None:
+            name = getattr(member, "display_name", None) or member.name
+        else:
+            name = f"участник {user_id}"
+        safe_name = discord.utils.escape_markdown(name)[:32]
+        lines.append(f"{medals[index]} **{safe_name}** — {format_monkeys(amount)}")
+    embed.description = "\n".join(lines)
+    embed.set_footer(text=f"Всего участников с обезьянками: {len(balance_top(guild.id, 100000)) if guild else 0}")
+    return embed
+
+
+async def say_baltop(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = balance_top(ctx.guild.id, 5)
+    embed = build_baltop_embed(ctx.guild, rows)
+    if not rows:
+        embed.description = "Пока ни у кого нет обезьянок — начни с `!кредит`!"
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="балтоп", description="Топ-5 участников по обезьянкам")
+async def baltop_ru(ctx: commands.Context) -> None:
+    await say_baltop(ctx)
+
+
+@bot.hybrid_command(name="balancetop", description="Топ-5 участников по обезьянкам")
+async def balancetop_en(ctx: commands.Context) -> None:
+    await say_baltop(ctx)
+
+
+@bot.hybrid_command(name="baltop", description="Топ-5 участников по обезьянкам")
+async def baltop_en(ctx: commands.Context) -> None:
+    await say_baltop(ctx)
+
+
+@bot.hybrid_command(name="баланстоп", description="Топ-5 участников по обезьянкам")
+async def balanstrop_ru(ctx: commands.Context) -> None:
+    await say_baltop(ctx)
 
 
 @bot.event
