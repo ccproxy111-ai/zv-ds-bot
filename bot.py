@@ -1647,7 +1647,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("вероятность", "probability", "📊", "вероятность фразы"),
     ("баланс", "бал, balance, bal", "🐵", "баланс обезьянок"),
     ("кредит", "credit", "🎁", "получить 10–100 обезьянок"),
-    ("казино", "каз, деп, casino, cas, dep", "🎰", "ставка: 40% — x2, 60% — мимо"),
+    ("казино", "каз, деп, casino, cas, dep", "🎰", "ставка: удвоить или проиграть"),
     ("балтоп", "баланстоп, baltop, balancetop", "🏆", "топ-5 по обезьянкам"),
     ("команды", "comands", "📖", "список команд"),
 )
@@ -1741,37 +1741,37 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
     await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
-@bot.hybrid_command(name="казино", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@bot.hybrid_command(name="казино", description="Казино: удвоить ставку или проиграть")
 @app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
 async def kazino(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
 
-@bot.hybrid_command(name="каз", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@bot.hybrid_command(name="каз", description="Казино: удвоить ставку или проиграть")
 @app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
 async def kaz(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
 
-@bot.hybrid_command(name="деп", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@bot.hybrid_command(name="деп", description="Казино: удвоить ставку или проиграть")
 @app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
 async def dep(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
 
-@bot.hybrid_command(name="casino", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@bot.hybrid_command(name="casino", description="Казино: удвоить ставку или проиграть")
 @app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
 async def casino(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
 
-@bot.hybrid_command(name="cas", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@bot.hybrid_command(name="cas", description="Казино: удвоить ставку или проиграть")
 @app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
 async def cas(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
 
 
-@bot.hybrid_command(name="dep", description="Казино: 40% — удвоить ставку, 60% — проиграть")
+@bot.hybrid_command(name="dep", description="Казино: удвоить ставку или проиграть")
 @app_commands.describe(bet="Ставка от 10 до 100000 обезьянок")
 async def dep_en(ctx: commands.Context, *, bet: str = "") -> None:
     await say_casino(ctx, bet)
