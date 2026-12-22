@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-21T18:04:23+00:00",
+  "updated_at": "2026-12-22T15:24:39+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -69,6 +69,36 @@
   ],
   "commands": [
     {
+      "name": "bal",
+      "description": "Показать баланс обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "balance",
+      "description": "Показать баланс обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "balancetop",
+      "description": "Топ-5 участников по обезьянкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "baltop",
+      "description": "Топ-5 участников по обезьянкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "credit",
+      "description": "Получить от 10 до 100 обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "hi",
       "description": "Поздороваться",
       "prefix": true,
@@ -87,6 +117,12 @@
       "slash": true
     },
     {
+      "name": "probability",
+      "description": "Случайная вероятность 1-100% для фразы",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "quote",
       "description": "Случайная цитата с сервера",
       "prefix": true,
@@ -101,6 +137,42 @@
     {
       "name": "who",
       "description": "Выбрать случайного участника сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бал",
+      "description": "Показать баланс обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "баланс",
+      "description": "Показать баланс обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "баланстоп",
+      "description": "Топ-5 участников по обезьянкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "балтоп",
+      "description": "Топ-5 участников по обезьянкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "вероятность",
+      "description": "Случайная вероятность 1-100% для фразы",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "кредит",
+      "description": "Получить от 10 до 100 обезьянок",
       "prefix": true,
       "slash": true
     },
