@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-22T15:49:38+00:00",
+  "updated_at": "2026-12-22T17:28:06+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -69,102 +69,6 @@
   ],
   "commands": [
     {
-      "name": "bal",
-      "description": "Показать баланс обезьянок",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "balance",
-      "description": "Показать баланс обезьянок",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "balancetop",
-      "description": "Топ-5 участников по обезьянкам",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "baltop",
-      "description": "Топ-5 участников по обезьянкам",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "cas",
-      "description": "Казино: удвоить ставку или проиграть",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "casino",
-      "description": "Казино: удвоить ставку или проиграть",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "comands",
-      "description": "Список всех команд",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "credit",
-      "description": "Получить от 10 до 100 обезьянок",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "dep",
-      "description": "Казино: удвоить ставку или проиграть",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "hi",
-      "description": "Поздороваться",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "im",
-      "description": "Случайный процент",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "prediction",
-      "description": "Случайное предсказание",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "probability",
-      "description": "Случайная вероятность 1-100% для фразы",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "quote",
-      "description": "Случайная цитата с сервера",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "random",
-      "description": "Случайный ответ: да или нет",
-      "prefix": true,
-      "slash": true
-    },
-    {
-      "name": "who",
-      "description": "Выбрать случайного участника сервера",
-      "prefix": true,
-      "slash": true
-    },
-    {
       "name": "бал",
       "description": "Показать баланс обезьянок",
       "prefix": true,
@@ -213,6 +117,18 @@
       "slash": true
     },
     {
+      "name": "какать",
+      "description": "Покакать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "какашкитоп",
+      "description": "Топ-5 по какашкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "команды",
       "description": "Список всех команд",
       "prefix": true,
@@ -231,6 +147,18 @@
       "slash": true
     },
     {
+      "name": "покакать",
+      "description": "Покакать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "посрать",
+      "description": "Покакать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "предсказание",
       "description": "Случайное предсказание",
       "prefix": true,
@@ -243,8 +171,56 @@
       "slash": true
     },
     {
+      "name": "работа",
+      "description": "Заработать от 100 до 500 обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "работать",
+      "description": "Заработать от 100 до 500 обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "рандом",
       "description": "Случайный ответ: да или нет",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "срать",
+      "description": "Покакать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "срунытоп",
+      "description": "Топ-5 по какашкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топкакашек",
+      "description": "Топ-5 по какашкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топкакашки",
+      "description": "Топ-5 по какашкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топкакунов",
+      "description": "Топ-5 по какашкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топсрунов",
+      "description": "Топ-5 по какашкам",
       "prefix": true,
       "slash": true
     },
