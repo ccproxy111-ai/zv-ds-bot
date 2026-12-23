@@ -446,6 +446,13 @@
   }
   .cmd-chip.slash { color: #b5bac1; }
   .cmd-desc { color: var(--muted); font-size: 13px; flex: 1; min-width: 160px; }
+  .block-row {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: #2b2d31; border-radius: 6px; padding: 10px 12px; cursor: pointer;
+  }
+  .block-row.blocked { background: #3b2a2e; box-shadow: inset 2px 0 0 #f04747; }
+  .block-row .switch { margin-left: auto; flex: none; }
+  .block-note { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
   .empty { color: var(--muted); padding: 14px 8px; }
 
   /* ---------- Cooldowns tab ---------- */
@@ -707,6 +714,7 @@
     { id: 'rude', icon: '🖕', title: 'Грубые мемы', sub: 'очень грубый мем 67', members: ['67'] },
     { id: 'jerk', icon: '💦', title: 'Дрочка', sub: 'дрочат и собирают прогресс', members: ['дрочить', 'дрочка', 'топдрочунов', 'дрочкатопы', 'топдрочил'] },
     { id: 'pee', icon: '💛', title: 'Моча', sub: 'ссыкуны и их прогресс', members: ['поссать', 'посать', 'пописать', 'писать', 'ссать', 'мочиться', 'помочиться', 'топсыкунов', 'топссыкунов', 'топобоссышей', 'топссанья', 'топмочи'] },
+    { id: 'duel', icon: '⚔️', title: 'Дуэль', sub: 'вызывают друг друга на дуэль на обезьянок', members: ['дуэль'] },
     { id: 'iq', icon: '🧠', title: 'IQ', sub: 'случайный IQ от 0 до 300', members: ['iq'] },
     { id: 'burp', icon: '💨', title: 'Рыгание', sub: 'рыгают и собирают прогресс', members: ['рыгнуть', 'рыг', 'рыгать', 'топрыгачей', 'топрыгунов', 'топрыгал', 'топрыг'] },
     { id: 'fart', icon: '💨', title: 'Пуки', sub: 'пукают и собирают прогресс', members: ['пук', 'пукнуть', 'пукать', 'пуки', 'пердануть', 'пёрнуть', 'пернуть', 'топпердунов', 'топпукальщиков', 'топпуканов', 'топпуков', 'топпердуняр', 'топпердунщиков'] },
@@ -735,6 +743,7 @@
   var settingsSha = null;
   var selectedGuildId = null;
   var selectedScope = 'default';
+  var blockChannel = null;
   var draft = null;
   var activeTab = 'automod';
   var soundOn = true;
@@ -1186,7 +1195,7 @@
   }
 
   function cfgForUi(gid) {
-    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, cooldowns: {} };
+    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, cooldowns: {}, blocked: {} };
     var raw = settings[gid];
     if (!raw || typeof raw !== 'object') return cfg;
     var rawChannels = raw.channels;
@@ -1211,11 +1220,26 @@
     }
     cfg.log_channel_id = raw.log_channel_id != null ? String(raw.log_channel_id) : null;
     cfg.cooldowns = cooldownsFromStored(raw);
+    cfg.blocked = {};
+    var rawBlocks = raw.blocked_commands;
+    if (rawBlocks && typeof rawBlocks === 'object' && !Array.isArray(rawBlocks)) {
+      Object.keys(rawBlocks).forEach(function (cid) {
+        var arr = rawBlocks[cid];
+        var map = {};
+        if (Array.isArray(arr)) {
+          arr.forEach(function (n) {
+            var key = String(n == null ? '' : n).trim().toLowerCase();
+            if (key) map[key] = true;
+          });
+        }
+        if (Object.keys(map).length) cfg.blocked[String(cid)] = map;
+      });
+    }
     return cfg;
   }
 
   function cfgToStored(cfg) {
-    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, cooldowns: {} };
+    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, cooldowns: {}, blocked_commands: {} };
     Object.keys(cfg.channels).forEach(function (cid) {
       out.channels[String(cid)] = copyRules(cfg.channels[cid]);
     });
@@ -1223,12 +1247,18 @@
       var n = cooldownValue(cfg.cooldowns[k]);
       if (n > 0) out.cooldowns[String(k).toLowerCase()] = n;
     });
+    Object.keys(cfg.blocked || {}).forEach(function (cid) {
+      var map = cfg.blocked[cid] || {};
+      var arr = Object.keys(map).filter(function (k) { return !!map[k]; }).map(function (k) { return String(k).toLowerCase(); }).sort();
+      if (arr.length) out.blocked_commands[String(cid)] = arr;
+    });
     return out;
   }
 
   function resetDraft() {
     draft = selectedGuildId ? cfgForUi(selectedGuildId) : null;
     selectedScope = 'default';
+    blockChannel = null;
   }
 
   function scopeRules() {
@@ -1422,11 +1452,63 @@
       '</div>';
   }
 
-  function renderCommandsTab() {
+  function renderCommandsTab(guild, channels) {
+    channels = Array.isArray(channels) ? channels : [];
     var groups = groupedCommands();
     if (!groups.length) {
       return '<div class="tab-panel"><section class="card"><h2>Команд пока нет</h2><p class="card-sub">Как только бот зарегистрирует команды, они появятся здесь и разложатся по категориям.</p></section></div>';
     }
+    var channelNames = {};
+    channels.forEach(function (c) { channelNames[String(c.id)] = c.name; });
+    if (!blockChannel || !(String(blockChannel) in channelNames)) {
+      blockChannel = channels.length ? String(channels[0].id) : null;
+    }
+    function blockedMap(cid) {
+      return (draft && draft.blocked && draft.blocked[String(cid)]) ? draft.blocked[String(cid)] : {};
+    }
+    function blockedCount(cid) {
+      var own = blockedMap(cid);
+      return Object.keys(own).filter(function (k) { return !!own[k]; }).length;
+    }
+    var blockScopeHtml = channels.length ? channels.map(function (c) {
+      var cid = String(c.id);
+      var cnt = blockedCount(cid);
+      return '<button type="button" class="sc-item' + (blockChannel === cid ? ' active' : '') + '" data-block-scope="' + esc(cid) + '">' +
+        '<span class="ico">#</span><span class="sc-name">' + esc(c.name) + '</span><span class="sc-sub">🚫 ' + cnt + '</span></button>';
+    }).join('') : '<div class="empty">На сервере пока нет текстовых каналов.</div>';
+    var curBlocked = blockChannel ? blockedMap(blockChannel) : {};
+    var blockGroupsHtml = '';
+    if (blockChannel) {
+      blockGroupsHtml = groups.map(function (g) {
+        var rows = g.items.map(function (c) {
+          var chips = [];
+          if (c.prefix) chips.push('<span class="cmd-chip">!' + esc(c.name) + '</span>');
+          if (c.slash) chips.push('<span class="cmd-chip slash">/' + esc(c.name) + '</span>');
+          var isBlocked = !!curBlocked[c.name.toLowerCase()];
+          return '<label class="block-row block-toggle' + (isBlocked ? ' blocked' : '') + '">' +
+              '<span class="ico">' + esc(c.icon) + '</span>' +
+              chips.join('') +
+              '<span class="cmd-desc">' + esc(c.description || 'без описания') + '</span>' +
+              '<input type="checkbox" class="switch" data-block-cmd="' + esc(c.name) + '"' + (isBlocked ? ' checked' : '') + ' aria-label="Запретить команду ' + esc(c.name) + '">' +
+            '</label>';
+        }).join('');
+        return '<div class="cmd-cat">' +
+            '<h3>' + esc(g.meta.icon) + ' ' + esc(g.meta.title) + ' — ' + esc(g.meta.sub) + '</h3>' +
+            '<div class="cmd-list">' + rows + '</div>' +
+          '</div>';
+      }).join('');
+    }
+    var blockCard = '<section class="card">' +
+        '<div class="card-head"><h2>🚫 Запрет команд в каналах</h2>' +
+          '<div class="ch-actions">' +
+            (blockChannel ? '<button type="button" class="btn small" data-act="block-all">Заблокировать все</button>' +
+              '<button type="button" class="btn small ghost" data-act="block-none">Разблокировать все</button>' : '') +
+          '</div>' +
+        '</div>' +
+        '<p class="card-sub">Выбери канал и отметь команды, которые в нём запрещены. Такие команды бот будет <b>удалять, не отвечая на них</b>. Работает для <code>!команда</code> и <code>/команда</code>.</p>' +
+        '<div class="scope-list">' + blockScopeHtml + '</div>' +
+        (blockChannel ? '<p class="block-note" style="margin-top:10px">Канал: <b>#' + esc(channelNames[blockChannel] || blockChannel) + '</b> · запрещено команд: <b>' + blockedCount(blockChannel) + '</b></p>' + blockGroupsHtml : '') +
+      '</section>';
     var html = groups.map(function (g) {
       var rows = g.items.map(function (c) {
         var chips = [];
@@ -1444,6 +1526,7 @@
         '</div>';
     }).join('');
     return '<div class="tab-panel">' +
+      blockCard +
       '<section class="card">' +
         '<div class="card-head"><h2>⌨️ Команды бота</h2></div>' +
         '<p class="card-sub">Команды сгруппированы по категориям: всё, что делает одно и то же, лежит рядом. Новые команды бот сам присылает в <code>state.json</code> и они появляются здесь (в категории «Остальные команды», пока для них не задана категория).</p>' +
@@ -1782,7 +1865,7 @@
     els.tabs.innerHTML = tabsHtml();
 
     var content = '';
-    if (activeTab === 'commands') content = renderCommandsTab();
+    if (activeTab === 'commands') content = renderCommandsTab(guild, channels);
     else if (activeTab === 'cooldowns') content = renderCooldownsTab();
     else if (activeTab === 'balances') content = renderBalancesTab(guild);
     else if (activeTab === 'logs') content = renderLogsTab(guild, channels);
@@ -1861,8 +1944,15 @@
   });
 
   els.panel.addEventListener('click', function (e) {
-    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope]') : null;
+    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope], [data-block-scope]') : null;
     if (!btn || locked) return;
+    if (btn.dataset.blockScope != null) {
+      if (btn.dataset.blockScope === blockChannel) return;
+      blockChannel = btn.dataset.blockScope;
+      playSound('click');
+      renderGuildPanel();
+      return;
+    }
     if (btn.dataset.scope != null) {
       if (btn.dataset.scope === selectedScope) return;
       selectedScope = btn.dataset.scope;
@@ -1897,6 +1987,21 @@
       errorText = '';
       saveNoticeType = '';
       playSound('click');
+      renderGuildPanel();
+    } else if (act === 'block-all' || act === 'block-none') {
+      if (!draft || !blockChannel) return;
+      if (!draft.blocked) draft.blocked = {};
+      if (act === 'block-none') {
+        delete draft.blocked[blockChannel];
+      } else {
+        var map = {};
+        commandCatalog().forEach(function (c) { map[String(c.name).toLowerCase()] = true; });
+        draft.blocked[blockChannel] = map;
+      }
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      playSound(act === 'block-all' ? 'toggle' : 'click');
       renderGuildPanel();
     } else if (act === 'scope-reset') {
       if (draft && selectedScope !== 'default') {
@@ -1937,6 +2042,20 @@
       var key = t.dataset.key;
       var val = t.checked;
       applyRulesChange(function (r) { r[key] = val; });
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      playSound('toggle');
+      renderGuildPanel();
+    } else if (t.matches('input[data-block-cmd]')) {
+      if (!blockChannel) return;
+      if (!draft.blocked) draft.blocked = {};
+      if (!draft.blocked[blockChannel]) draft.blocked[blockChannel] = {};
+      var bcmd = String(t.dataset.blockCmd || '').toLowerCase();
+      if (!bcmd) return;
+      if (t.checked) draft.blocked[blockChannel][bcmd] = true;
+      else delete draft.blocked[blockChannel][bcmd];
+      if (Object.keys(draft.blocked[blockChannel]).length === 0) delete draft.blocked[blockChannel];
       dirty = true;
       errorText = '';
       saveNoticeType = '';
