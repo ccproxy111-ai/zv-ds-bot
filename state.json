@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-23T13:10:01+00:00",
+  "updated_at": "2026-12-23T14:10:42+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -181,6 +181,12 @@
       "slash": true
     },
     {
+      "name": "iq",
+      "description": "Узнать свой IQ от 0 до 300",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "бал",
       "description": "Показать баланс обезьянок (свой или участника)",
       "prefix": true,
@@ -213,6 +219,12 @@
     {
       "name": "вероятность",
       "description": "Случайная вероятность 1-100% для фразы",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "граба",
+      "description": "Ограбить банк: 2500–10000 обезьянок или штраф",
       "prefix": true,
       "slash": true
     },
@@ -295,6 +307,18 @@
       "slash": true
     },
     {
+      "name": "ограбление",
+      "description": "Ограбить банк: 2500–10000 обезьянок или штраф",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "пердануть",
+      "description": "Пукнуть и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "перевести",
       "description": "Перевести обезьянок участнику (комиссия 10%)",
       "prefix": true,
@@ -309,6 +333,12 @@
     {
       "name": "перекинуть",
       "description": "Перевести обезьянок участнику (комиссия 10%)",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "пернуть",
+      "description": "Пукнуть и добавить в прогресс",
       "prefix": true,
       "slash": true
     },
@@ -338,6 +368,12 @@
     },
     {
       "name": "порно",
+      "description": "Ссылка для взрослых 🔞",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "порнуха",
       "description": "Ссылка для взрослых 🔞",
       "prefix": true,
       "slash": true
@@ -373,6 +409,36 @@
       "slash": true
     },
     {
+      "name": "пук",
+      "description": "Пукнуть и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "пукать",
+      "description": "Пукнуть и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "пуки",
+      "description": "Пукнуть и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "пукнуть",
+      "description": "Пукнуть и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "пёрнуть",
+      "description": "Пукнуть и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "работа",
       "description": "Заработать от 100 до 500 обезьянок",
       "prefix": true,
@@ -387,6 +453,24 @@
     {
       "name": "рандом",
       "description": "Случайный ответ: да или нет",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "рыг",
+      "description": "Рыгнуть и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "рыгать",
+      "description": "Рыгнуть и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "рыгнуть",
+      "description": "Рыгнуть и добавить в прогресс",
       "prefix": true,
       "slash": true
     },
@@ -453,6 +537,66 @@
     {
       "name": "топобоссышей",
       "description": "Топ-5 по ссанью",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топпердунов",
+      "description": "Топ-5 по пукам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топпердунщиков",
+      "description": "Топ-5 по пукам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топпердуняр",
+      "description": "Топ-5 по пукам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топпукальщиков",
+      "description": "Топ-5 по пукам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топпуканов",
+      "description": "Топ-5 по пукам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топпуков",
+      "description": "Топ-5 по пукам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топрыг",
+      "description": "Топ-5 по рыганию",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топрыгал",
+      "description": "Топ-5 по рыганию",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топрыгачей",
+      "description": "Топ-5 по рыганию",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топрыгунов",
+      "description": "Топ-5 по рыганию",
       "prefix": true,
       "slash": true
     },
