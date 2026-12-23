@@ -1053,6 +1053,9 @@ class AutoModBot(commands.Bot):
         if not getattr(self, "_notice_cleanup_done", False):
             self._notice_cleanup_done = True
             asyncio.create_task(cleanup_legacy_notice_threads())
+        if PROGRESS_LOADED and not getattr(self, "_rights_reconciled", False):
+            self._rights_reconciled = True
+            asyncio.create_task(reconcile_purchased_rights())
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
         log.info("Добавлен на сервер %s (%s)", guild.name, guild.id)
@@ -1062,24 +1065,6 @@ class AutoModBot(commands.Bot):
         except Exception:
             log.exception("Не удалось синхронизировать команды для сервера %s", guild.id)
         self.last_state_core = None
-
-    async def on_guild_channel_create(self, channel: Any) -> None:
-        """Новый текстовый канал — сразу выдаём в нём обход медленного режима тем, кто купил право."""
-        if not _is_text_like_channel(channel):
-            return
-        guild = getattr(channel, "guild", None)
-        if guild is None:
-            return
-        for uid_raw, entry in list((PROGRESS.get(str(guild.id)) or {}).items()):
-            if not isinstance(entry, dict) or "slowmode" not in (entry.get("rights") or []):
-                continue
-            member = guild.get_member(_to_int(uid_raw) or 0)
-            if member is None:
-                continue
-            try:
-                await channel.set_permissions(member, manage_messages=True, reason="Право: Защита от медленного режима")
-            except (discord.Forbidden, discord.HTTPException):
-                log.exception("Не удалось выдать право «Защита от медленного режима» в новом канале %s", getattr(channel, "id", "?"))
 
     async def close(self) -> None:
         try:
@@ -3736,10 +3721,88 @@ def find_private_voice_channel(guild: Any) -> Any:
     return fallback
 
 
+SLOWMODE_ROLE_NAME = "(zv-ds-bot) / защита от медленного режима"
+
+
+def find_slowmode_role(guild: Any) -> Any:
+    """Находит роль для обхода медленного режима (по названию или по праву «Обход медленного режима»)."""
+    roles = list(getattr(guild, "roles", []) or [])
+    target = _norm_channel_name(SLOWMODE_ROLE_NAME)
+    for role in roles:
+        if _norm_channel_name(getattr(role, "name", "")) == target:
+            return role
+    for role in roles:
+        if "защитаотмедленногорежима" in _norm_channel_name(getattr(role, "name", "")):
+            return role
+    for role in roles:
+        perms = getattr(role, "permissions", None)
+        if perms is not None and getattr(perms, "bypass_slowmode", False):
+            return role
+    return None
+
+
 def _is_text_like_channel(channel: Any) -> bool:
     return getattr(channel, "type", None) in (
         discord.ChannelType.text, discord.ChannelType.news, discord.ChannelType.forum,
     )
+
+
+async def cleanup_legacy_slowmode_overwrites(guild: Any, member: Any) -> None:
+    """Убирает старые персональные права «Управление сообщениями» в текстовых каналах (выдавались прошлой версией)."""
+    manage_value = int(discord.Permissions(manage_messages=True).value)
+    for channel in getattr(guild, "channels", []) or []:
+        if not _is_text_like_channel(channel):
+            continue
+        try:
+            allow, deny = channel.overwrites_for(member).pair()
+        except Exception:
+            continue
+        if int(allow.value) == manage_value and int(deny.value) == 0:
+            try:
+                await channel.set_permissions(
+                    member,
+                    overwrite=None,
+                    reason="Старое право обхода медленного режима заменено ролью",
+                )
+            except (discord.Forbidden, discord.HTTPException):
+                log.exception("Не удалось убрать старый overwrite в канале %s", getattr(channel, "id", "?"))
+
+
+async def reconcile_purchased_rights() -> None:
+    """При запуске догоняет права, купленные ранее: роль обхода медленного режима и доступ в «Приват - 1»."""
+    for guild in list(bot.guilds):
+        users = PROGRESS.get(str(guild.id)) or {}
+        if not users:
+            continue
+        role = find_slowmode_role(guild)
+        for uid_raw, entry in list(users.items()):
+            if not isinstance(entry, dict):
+                continue
+            rights = entry.get("rights") or []
+            if not rights:
+                continue
+            member = guild.get_member(_to_int(uid_raw) or 0)
+            if member is None:
+                continue
+            if "slowmode" in rights:
+                if role is not None and role not in (getattr(member, "roles", []) or []):
+                    try:
+                        await member.add_roles(role, reason="Право «Защита от медленного режима» (синхронизация при запуске)")
+                    except (discord.Forbidden, discord.HTTPException):
+                        log.exception("Не удалось выдать роль «защита от медленного режима» пользователю %s", uid_raw)
+                await cleanup_legacy_slowmode_overwrites(guild, member)
+            if "private_1" in rights:
+                channel = find_private_voice_channel(guild)
+                if channel is not None:
+                    try:
+                        ow = channel.overwrites_for(member)
+                        if not (ow.view_channel and ow.connect):
+                            await channel.set_permissions(
+                                member, view_channel=True, connect=True,
+                                reason="Право: доступ в голосовой канал «Приват - 1» (синхронизация при запуске)",
+                            )
+                    except (discord.Forbidden, discord.HTTPException):
+                        log.exception("Не удалось выдать доступ в канал «Приват - 1» пользователю %s", uid_raw)
 
 
 async def apply_right(guild: Any, member: Any, right_id: str) -> tuple[bool, str]:
@@ -3749,19 +3812,17 @@ async def apply_right(guild: Any, member: Any, right_id: str) -> tuple[bool, str
         return False, "Такого права нет."
     reason = f"Покупка права: {item['name']}"
     if right_id == "slowmode":
-        channels = [ch for ch in (getattr(guild, "channels", []) or []) if _is_text_like_channel(ch)]
-        if not channels:
-            return False, "На сервере нет текстовых каналов — право выдать некуда. Обезьянки не списаны."
-        applied = 0
-        for channel in channels:
-            try:
-                # «Управление сообщениями» в канале — единственное право Discord, обходящее медленный режим
-                await channel.set_permissions(member, manage_messages=True, reason=reason)
-                applied += 1
-            except (discord.Forbidden, discord.HTTPException):
-                log.exception("Не удалось выдать право «Защита от медленного режима» в канале %s", getattr(channel, "id", "?"))
-        if applied <= 0:
-            return False, "Не удалось выдать право «Защита от медленного режима». Обезьянки не списаны."
+        role = find_slowmode_role(guild)
+        if role is None:
+            return False, (
+                "На сервере не найдена роль «(zv-ds-bot) / защита от медленного режима» — "
+                "право не выдано, обезьянки не списаны."
+            )
+        try:
+            await member.add_roles(role, reason=reason)
+        except (discord.Forbidden, discord.HTTPException):
+            log.exception("Не удалось выдать роль «защита от медленного режима» пользователю %s", getattr(member, "id", "?"))
+            return False, "Не удалось выдать роль «(zv-ds-bot) / защита от медленного режима». Обезьянки не списаны."
         return True, ""
     if right_id == "private_1":
         channel = find_private_voice_channel(guild)
@@ -3883,12 +3944,14 @@ class ShopView(discord.ui.LayoutView):
                 is_owned = item["id"] in owned
                 stars = lovun_star_level(entry, item["id"]) if is_owned else 0
                 income = lovun_income(item, stars or 1)
+                max_income = lovun_income(item, MAX_LOVUN_STARS)
+                stars_hint = "" if stars >= MAX_LOVUN_STARS else f" · с ⭐⭐: **{format_monkeys(max_income)} в час**"
                 container.add_item(discord.ui.Section(
                     discord.ui.TextDisplay(
                         f"### {item['emoji']} {item['name']}" + (" — ✅ куплен" if is_owned else "")
                         + f"\n{item['desc']}\n"
-                        f"⏱ Доход: **{format_monkeys(income)} в час**"
-                        + (f" · ⭐ Звёзды: {lovun_stars(stars)} ({stars}/{MAX_LOVUN_STARS})" if is_owned else "")
+                        f"⭐ Звёзды: {lovun_stars(stars)} ({stars}/{MAX_LOVUN_STARS}) · "
+                        f"⏱ Доход: **{format_monkeys(income)} в час**" + stars_hint
                     ),
                     accessory=discord.ui.Thumbnail(_image_url(item["image"]), description=item["name"]),
                 ))
@@ -4056,6 +4119,44 @@ class ShopView(discord.ui.LayoutView):
         return callback
 
 
+class ShopLaunchView(discord.ui.View):
+    """Кнопка запуска магазина для текстовой команды: сам магазин откроется ephemeral-сообщением."""
+
+    def __init__(self, guild: discord.Guild, user: Any, category: str = "lovuny") -> None:
+        super().__init__(timeout=300)
+        self.guild = guild
+        self.user = user
+        self.category = category
+        button = discord.ui.Button(label="🛒 Открыть магазин", style=discord.ButtonStyle.success)
+        button.callback = self._open
+        self.add_item(button)
+
+    async def _open(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user.id:
+            try:
+                await interaction.response.send_message(
+                    "🛒 Это чужой магазин! Открой свой: `!магазин`.",
+                    ephemeral=True,
+                )
+            except discord.HTTPException:
+                pass
+            return
+        view = ShopView(self.guild, interaction.user, self.category)
+        try:
+            await interaction.response.send_message(
+                view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
+        except discord.HTTPException:
+            log.exception("Не удалось открыть магазин")
+            return
+        prompt_message = getattr(interaction, "message", None)
+        if prompt_message is not None:
+            try:
+                await prompt_message.delete()
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+
 async def say_shop(ctx: commands.Context, category_raw: str = "") -> None:
     if ctx.guild is None:
         await ctx.reply("Эта команда работает только на сервере.")
@@ -4068,12 +4169,27 @@ async def say_shop(ctx: commands.Context, category_raw: str = "") -> None:
     else:
         category = "lovuny"
     view = ShopView(ctx.guild, ctx.author, category)
+    if getattr(ctx, "interaction", None) is not None:
+        # Слэш-команда: магазин виден только тому, кто его открыл
+        try:
+            message = await ctx.reply(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            log.exception("Не удалось отправить магазин")
+            return
+        view.message = message
+        return
+    # Текстовая команда не умеет ephemeral-сообщения, поэтому открываем магазин по кнопке
+    launch = ShopLaunchView(ctx.guild, ctx.author, category)
     try:
-        message = await ctx.reply(view=view, allowed_mentions=discord.AllowedMentions.none())
+        message = await ctx.reply(
+            "🛒 Магазин откроется **только для тебя** — нажми кнопку ниже.",
+            view=launch,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
     except discord.HTTPException:
         log.exception("Не удалось отправить магазин")
         return
-    view.message = message
+    launch.message = message
 
 
 @bot.hybrid_command(name="магазин", description="Магазин: ловуны, бусты и права")
