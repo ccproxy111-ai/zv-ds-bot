@@ -153,6 +153,26 @@ HI_VARIANTS: tuple[str, ...] = (
 FORBIDDEN_REPLY = "Ты далбоёб? Ты не видишь как канал называется?"
 
 
+# Картинки к командам лежат в репозитории (images/) и раздаются через GitHub Pages.
+# Бот хранит только URL — сами файлы не качаются: 0 байт оперативки и диска бота.
+IMAGES_BASE_URL = os.getenv("IMAGES_BASE_URL", "https://ccproxy111-ai.github.io/zv-ds-bot/images").rstrip("/")
+
+
+def _image_url(name: str) -> str:
+    return f"{IMAGES_BASE_URL}/{name}.jpg"
+
+
+def image_embed(name: str, color: discord.Color | None = None) -> discord.Embed:
+    embed = discord.Embed(color=color or discord.Color.blurple())
+    embed.set_image(url=_image_url(name))
+    return embed
+
+
+def attach_image(embed: discord.Embed, name: str) -> discord.Embed:
+    embed.set_image(url=_image_url(name))
+    return embed
+
+
 def pick_hi_reply() -> str:
     return random.choice(HI_VARIANTS)
 
@@ -1442,7 +1462,7 @@ bot.add_check(check_command_cooldown, call_once=True)
 
 
 async def say_hi(ctx: commands.Context) -> None:
-    await ctx.reply(pick_hi_reply())
+    await ctx.reply(pick_hi_reply(), embed=image_embed("privet"))
 
 
 @bot.hybrid_command(name="привет", description="Поздороваться")
@@ -1469,7 +1489,7 @@ async def say_who(ctx: commands.Context, phrase: str = "") -> None:
     name = discord.utils.escape_markdown(getattr(member, "display_name", None) or member.name)
     label = f"__**{name}**__"
     answer = f"{label} - {text}" if text else label
-    await ctx.reply(answer, allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(answer, embed=image_embed("kto"), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="кто", description="Выбрать случайного участника сервера")
@@ -1481,7 +1501,7 @@ async def say_im(ctx: commands.Context, phrase: str = "") -> None:
     text = phrase.strip()[:1800]
     percent = random.randint(1, 100)
     answer = f"{ctx.author.mention} {text} - на {percent}%" if text else f"{ctx.author.mention} - на {percent}%"
-    await ctx.reply(answer)
+    await ctx.reply(answer, embed=image_embed("ya"))
 
 
 @bot.hybrid_command(name="я", description="Случайный процент")
@@ -1737,6 +1757,7 @@ async def say_quote(ctx: commands.Context, who: str = "") -> None:
         return
     await ctx.send(
         format_quote(entry, guild)[:2000],
+        embed=image_embed("citata"),
         allowed_mentions=discord.AllowedMentions.none(),
     )
 
@@ -1862,7 +1883,7 @@ def pick_prediction() -> str:
 
 
 async def say_prediction(ctx: commands.Context) -> None:
-    await ctx.reply(pick_prediction(), allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(pick_prediction(), embed=image_embed("predskazanie"), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="предсказание", description="Случайное предсказание")
@@ -1874,7 +1895,7 @@ RANDOM_ANSWERS: tuple[str, ...] = ("✅ - да", "❌ - нет")
 
 
 async def say_random_answer(ctx: commands.Context) -> None:
-    await ctx.reply(random.choice(RANDOM_ANSWERS), allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(random.choice(RANDOM_ANSWERS), embed=image_embed("random"), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="рандом", description="Случайный ответ: да или нет")
@@ -1888,7 +1909,7 @@ async def say_probability(ctx: commands.Context, phrase: str = "") -> None:
         await ctx.reply("Напиши фразу: !вероятность что выйдет дождь")
         return
     percent = random.randint(1, 100)
-    await ctx.reply(f"Вероятность ({text}) - {percent}%")
+    await ctx.reply(f"Вероятность ({text}) - {percent}%", embed=image_embed("veroyatnost"))
 
 
 @bot.hybrid_command(name="вероятность", description="Случайная вероятность 1-100% для фразы")
@@ -1909,6 +1930,7 @@ async def say_balance(ctx: commands.Context, target_raw: str = "") -> None:
         amount = balance_get(ctx.guild.id, ctx.author.id)
         await ctx.reply(
             f"🐵 Твой баланс: **{format_monkeys(amount)}**",
+            embed=image_embed("balans"),
             allowed_mentions=discord.AllowedMentions.none(),
         )
         return
@@ -1936,6 +1958,7 @@ async def say_balance(ctx: commands.Context, target_raw: str = "") -> None:
     amount = balance_get(ctx.guild.id, member.id)
     await ctx.reply(
         f"🐵 Баланс **{name}**: **{format_monkeys(amount)}**",
+        embed=image_embed("balans"),
         allowed_mentions=discord.AllowedMentions.none(),
     )
 
@@ -1960,6 +1983,7 @@ async def say_credit(ctx: commands.Context) -> None:
     total = balance_add(ctx.guild.id, ctx.author.id, amount)
     await ctx.reply(
         f"🐵 Ты получил **+{format_monkeys(amount)}**! Теперь на счету: **{format_monkeys(total)}**",
+        embed=image_embed("kredit"),
         allowed_mentions=discord.AllowedMentions.none(),
     )
 
@@ -1987,6 +2011,7 @@ def build_baltop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]])
         lines.append(f"{medals[index]} **{safe_name}** — {format_monkeys(amount)}")
     embed.description = "\n".join(lines)
     embed.set_footer(text=f"Всего участников с обезьянками: {len(balance_top(guild.id, 100000)) if guild else 0}")
+    attach_image(embed, "baltop")
     return embed
 
 
@@ -2097,6 +2122,7 @@ def build_help_embed(page: int = 0) -> discord.Embed:
         color=discord.Color.blurple(),
     )
     embed.set_footer(text=f"Страница {index + 1} из {total} · листай кнопками")
+    attach_image(embed, "komandy")
     return embed
 
 
@@ -2215,6 +2241,7 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
             ),
             color=discord.Color.dark_blue(),
         )
+        attach_image(embed, "police")
         await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
         return
     win = random.random() < CASINO_WIN_CHANCE
@@ -2239,6 +2266,7 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
             ),
             color=discord.Color.red(),
         )
+    attach_image(embed, "kazino")
     await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -2305,7 +2333,7 @@ async def say_work(ctx: commands.Context) -> None:
             f"🐵 Баланс: **{format_monkeys(total)}**\n"
             f"📈 До премии ({quota})/{WORK_QUOTA_MAX}"
         )
-    await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(text, embed=image_embed("rabota"), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="работа", description="Заработать от 100 до 500 обезьянок")
@@ -2356,7 +2384,7 @@ async def say_poop(ctx: commands.Context) -> None:
         f"{random.choice(POOP_MESSAGES).format(mass=format_mass(grams))}\n"
         f"💩 Всего накакано: **{format_mass(total)}**"
     )
-    await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(text, embed=image_embed("kaka"), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="какать", description="Покакать и добавить в прогресс")
@@ -2396,6 +2424,7 @@ def build_pooptop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]]
         lines.append(f"{medals[index]} **{safe_name}** — {format_mass(grams)}")
     embed.description = "\n".join(lines)
     embed.set_footer(text=f"Всего какавших: {len(poop_top(guild.id, 100000)) if guild else 0}")
+    attach_image(embed, "topkaka")
     return embed
 
 
@@ -2492,9 +2521,9 @@ SIX_SEVEN_LOVE_CHANCE = 0.03
 
 async def say_67(ctx: commands.Context) -> None:
     if random.random() < SIX_SEVEN_LOVE_CHANCE:
-        await ctx.reply("67!", allowed_mentions=discord.AllowedMentions.none())
+        await ctx.reply("67!", embed=image_embed("67"), allowed_mentions=discord.AllowedMentions.none())
         return
-    await ctx.reply(random.choice(SIX_SEVEN_PHRASES), allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(random.choice(SIX_SEVEN_PHRASES), embed=image_embed("67"), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="67", description="Грубый мем 67 (осторожно, очень грубо)")
@@ -2540,6 +2569,7 @@ async def say_steal(ctx: commands.Context, target_raw: str = "") -> None:
             description=f"**{thief_name}** попытался украсть обезьянок у **{victim_name}**, но у жертвы пусто! 🕳️✨",
             color=discord.Color.dark_gray(),
         )
+        attach_image(embed, "krazha")
         await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
         return
     if random.random() < STEAL_SUCCESS_CHANCE:
@@ -2565,6 +2595,7 @@ async def say_steal(ctx: commands.Context, target_raw: str = "") -> None:
             ),
             color=discord.Color.red(),
         )
+    attach_image(embed, "krazha")
     await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -2658,6 +2689,7 @@ async def say_transfer(ctx: commands.Context, target_raw: str = "", amount_raw: 
         ),
         color=discord.Color.green(),
     )
+    attach_image(embed, "perevod")
     await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -2701,6 +2733,7 @@ async def say_bank(ctx: commands.Context, action_raw: str = "", amount_raw: str 
             f"🏦 В банке: **{format_monkeys(bank)}**\n"
             f"🐵 Наличные: **{format_monkeys(cash)}**\n"
             "💡 `!банк пополнить 100` · `!банк снять всё`",
+            embed=image_embed("bank"),
             allowed_mentions=discord.AllowedMentions.none(),
         )
         return
@@ -2767,6 +2800,7 @@ async def say_bank(ctx: commands.Context, action_raw: str = "", amount_raw: str 
             ),
             color=discord.Color.blurple(),
         )
+    attach_image(embed, "bank")
     await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -2781,7 +2815,7 @@ PORNO_URL = "https://rt.pornhub.org/"
 
 @bot.hybrid_command(name="порно", description="Ссылка для взрослых 🔞")
 async def porno(ctx: commands.Context) -> None:
-    await ctx.reply(PORNO_URL, allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(PORNO_URL, embed=image_embed("porno"), allowed_mentions=discord.AllowedMentions.none())
 
 
 JERK_MAX_ML = 1001
@@ -2829,7 +2863,7 @@ async def say_jerk(ctx: commands.Context) -> None:
         f"{random.choice(JERK_MESSAGES)} — **{format_volume(ml)}**\n"
         f"💦 Всего накончено: **{format_volume(total)}**"
     )
-    await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(text, embed=image_embed("drochka"), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="дрочить", description="Подрочить и добавить в прогресс")
@@ -2873,6 +2907,7 @@ def build_jerktop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]]
         lines.append(f"{medals[index]} **{safe_name}** — {format_volume(ml)}")
     embed.description = "\n".join(lines)
     embed.set_footer(text=f"Всего дрочунов: {len(jerk_top(guild.id, 100000)) if guild else 0}")
+    attach_image(embed, "topdrochka")
     return embed
 
 
@@ -2943,6 +2978,7 @@ async def say_pee(ctx: commands.Context) -> None:
         ),
         color=PEE_COLOR,
     )
+    attach_image(embed, "pee")
     await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -3012,6 +3048,7 @@ def build_peetop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]])
         lines.append(f"{medals[index]} **{safe_name}** — {format_volume(ml)}")
     embed.description = "\n".join(lines)
     embed.set_footer(text=f"Всего поссавших: {len(pee_top(guild.id, 100000)) if guild else 0}")
+    attach_image(embed, "toppee")
     return embed
 
 
