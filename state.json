@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-23T11:28:48+00:00",
+  "updated_at": "2026-12-23T11:40:24+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -235,7 +235,7 @@
       "slash": true
     },
     {
-      "name": "дрочкатопц",
+      "name": "дрочкатопы",
       "description": "Топ-5 по дрочке",
       "prefix": true,
       "slash": true
@@ -289,6 +289,12 @@
       "slash": true
     },
     {
+      "name": "мочиться",
+      "description": "Поссать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "перевести",
       "description": "Перевести обезьянок участнику (комиссия 10%)",
       "prefix": true,
@@ -307,8 +313,26 @@
       "slash": true
     },
     {
+      "name": "писать",
+      "description": "Поссать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "покакать",
       "description": "Покакать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "помочиться",
+      "description": "Поссать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "пописать",
+      "description": "Поссать и добавить в прогресс",
       "prefix": true,
       "slash": true
     },
@@ -319,8 +343,20 @@
       "slash": true
     },
     {
+      "name": "посать",
+      "description": "Поссать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "посрать",
       "description": "Покакать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "поссать",
+      "description": "Поссать и добавить в прогресс",
       "prefix": true,
       "slash": true
     },
@@ -373,6 +409,12 @@
       "slash": true
     },
     {
+      "name": "ссать",
+      "description": "Поссать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "топдрочил",
       "description": "Топ-5 по дрочке",
       "prefix": true,
@@ -403,8 +445,38 @@
       "slash": true
     },
     {
+      "name": "топмочи",
+      "description": "Топ-5 по ссанью",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топобоссышей",
+      "description": "Топ-5 по ссанью",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "топсрунов",
       "description": "Топ-5 по какашкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топссанья",
+      "description": "Топ-5 по ссанью",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топссыкунов",
+      "description": "Топ-5 по ссанью",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топсыкунов",
+      "description": "Топ-5 по ссанью",
       "prefix": true,
       "slash": true
     },
