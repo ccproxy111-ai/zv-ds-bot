@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-23T16:05:01+00:00",
+  "updated_at": "2026-12-23T16:10:34+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -217,6 +217,12 @@
       "slash": true
     },
     {
+      "name": "бусты",
+      "description": "Твои активные бусты и их статы",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "вероятность",
       "description": "Случайная вероятность 1-100% для фразы",
       "prefix": true,
@@ -307,8 +313,32 @@
       "slash": true
     },
     {
+      "name": "ловун",
+      "description": "Ловуны: доход и сбор обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "магаз",
+      "description": "Магазин: ловуны и бусты",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "магазин",
+      "description": "Магазин: ловуны и бусты",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "мочиться",
       "description": "Поссать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "мусор",
+      "description": "Показать мусор или продать его",
       "prefix": true,
       "slash": true
     },
@@ -487,6 +517,12 @@
       "slash": true
     },
     {
+      "name": "собрать",
+      "description": "Собрать мусор (выбор: мусор)",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "срать",
       "description": "Покакать и добавить в прогресс",
       "prefix": true,
@@ -639,6 +675,12 @@
     {
       "name": "цитата",
       "description": "Случайная цитата с сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "шоп",
+      "description": "Магазин: ловуны и бусты",
       "prefix": true,
       "slash": true
     },
