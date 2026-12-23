@@ -12,7 +12,7 @@ import random
 import re
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -49,7 +49,33 @@ CONFIG_SYNC_SECONDS = 5
 STATE_PUBLISH_SECONDS = 300
 VIDEO_INTERVAL_SECONDS = 24 * 3600
 VIDEO_CACHE_TTL = 3 * 3600
-VIDEO_SOURCE_URL = "https://www.youtube.com/?hl=ru&gl=RU"
+VIDEO_HOME_URL = "https://www.youtube.com/"
+VIDEO_SEARCH_URL = "https://www.youtube.com/results"
+# Главная YouTube без входа отдаёт пустую ленту (0 видео), поэтому, если с главной ничего не нашлось,
+# берём случайные ролики из выдачи YouTube по случайным темам (не «смешное», просто рандом).
+VIDEO_RANDOM_QUERIES = (
+    "музыка",
+    "история",
+    "наука",
+    "природа",
+    "спорт",
+    "кино",
+    "игры",
+    "путешествия",
+    "животные",
+    "готовка",
+    "техника",
+    "космос",
+    "автомобили",
+    "искусство",
+    "город",
+    "море",
+    "лес",
+    "зима",
+    "лето",
+    "обзор",
+    "клип",
+)
 BALANCES_SAVE_SECONDS = 5
 NOTICE_LIFETIME = 10.0
 NOTICE_THREAD_NAME = "Уведомление"
@@ -223,6 +249,20 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
+MSK_TZ = timezone(timedelta(hours=3))
+VIDEO_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def normalize_video_time(value: Any) -> str | None:
+    """Время ежедневной публикации «ЧЧ:ММ» по МСК или None."""
+    if not isinstance(value, str):
+        return None
+    m = VIDEO_TIME_RE.match(value.strip())
+    if not m:
+        return None
+    return f"{int(m.group(1)):02d}:{m.group(2)}"
+
+
 def normalize_rules(raw: Any, fallback: dict[str, bool] | None = None) -> dict[str, bool]:
     base = fallback if isinstance(fallback, dict) else DEFAULT_RULES
     out: dict[str, bool] = {}
@@ -265,6 +305,8 @@ def normalize_guild(raw: Any) -> dict[str, Any]:
         "blocked_commands": normalize_blocked_commands(src.get("blocked_commands")),
         "delete_commands": normalize_delete_commands(src.get("delete_commands")),
         "video_channel_id": _to_int(src.get("video_channel_id")),
+        "video_time": normalize_video_time(src.get("video_time")),
+        "video_post_now": _to_int(src.get("video_post_now")) or 0,
     }
 
 
@@ -1084,6 +1126,10 @@ async def sync_config_once() -> None:
         await publish_state_once()
     except Exception:
         log.exception("Не удалось опубликовать подтверждение применения настроек")
+    try:
+        asyncio.create_task(process_video_post_now_trigger())
+    except Exception:
+        log.exception("Видео дня: не удалось запустить проверку кнопки «Выложить сейчас»")
 
 
 @tasks.loop(seconds=CONFIG_SYNC_SECONDS)
@@ -1802,14 +1848,14 @@ bot.tree.interaction_check = check_blocked_interaction
 
 # ===================== ВИДЕО ДНЯ (YouTube) =====================
 
-VIDEO_STATE: dict[str, Any] = {"last_posted": 0.0, "posted_ids": []}
+VIDEO_STATE: dict[str, Any] = {"last_posted": 0.0, "posted_ids": [], "last_trigger": 0}
 VIDEO_STATE_SHA: str | None = None
 VIDEO_STATE_LOADED = not REMOTE
 _VIDEO_CACHE: dict[str, Any] = {"ts": 0.0, "items": []}
 
 
 def normalize_video_state(raw: Any) -> dict[str, Any]:
-    out: dict[str, Any] = {"last_posted": 0.0, "posted_ids": []}
+    out: dict[str, Any] = {"last_posted": 0.0, "posted_ids": [], "last_trigger": 0}
     if not isinstance(raw, dict):
         return out
     try:
@@ -1823,6 +1869,7 @@ def normalize_video_state(raw: Any) -> dict[str, Any]:
     if isinstance(ids, list):
         clean = [str(x) for x in ids if isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", x)]
         out["posted_ids"] = clean[-30:]
+    out["last_trigger"] = max(0, _to_int(raw.get("last_trigger")) or 0)
     return out
 
 
@@ -1998,35 +2045,58 @@ def _extract_yt_initial_data(html: str) -> Any | None:
 
 
 def parse_youtube_home(html: str) -> list[dict[str, str]]:
-    """Достаёт видео с главной YouTube; оставляет только русские заголовки (кириллица)."""
+    """Достаёт все видео из HTML YouTube (главная/поиск) — без фильтра по языку."""
     data = _extract_yt_initial_data(html)
     if data is None:
         return []
     found: dict[str, str] = {}
     _walk_youtube_videos(data, found)
-    return [
-        {"id": vid, "title": title}
-        for vid, title in found.items()
-        if RUSSIAN_TITLE_RE.search(title)
-    ]
+    return [{"id": vid, "title": title} for vid, title in found.items()]
 
 
 async def fetch_youtube_videos(session: aiohttp.ClientSession) -> list[dict[str, str]]:
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/128.0 Safari/537.36"
         ),
         "Accept-Language": "ru-RU,ru;q=0.9",
     }
-    timeout = aiohttp.ClientTimeout(total=20)
-    async with session.get(VIDEO_SOURCE_URL, headers=headers, timeout=timeout) as resp:
-        if resp.status != 200:
-            log.warning("YouTube ответил %s на запрос главной", resp.status)
-            return []
-        html = await resp.text(errors="ignore")
-    items = parse_youtube_home(html)
-    log.info("Видео дня: на главной YouTube найдено русских видео: %d", len(items))
+    timeout = aiohttp.ClientTimeout(total=25)
+    found: dict[str, str] = {}
+
+    async def load(url: str, params: dict[str, str]) -> str | None:
+        try:
+            async with session.get(url, params=params, headers=headers, timeout=timeout) as resp:
+                if resp.status != 200:
+                    log.warning("YouTube ответил %s на запрос %s", resp.status, url)
+                    return None
+                return await resp.text(errors="ignore")
+        except Exception:
+            log.exception("Видео дня: не удалось запросить %s", url)
+            return None
+
+    # 1) Пробуем главную страницу YouTube
+    html = await load(VIDEO_HOME_URL, {"hl": "ru", "gl": "RU"})
+    if html:
+        for video in parse_youtube_home(html):
+            found.setdefault(video["id"], video["title"])
+
+    # 2) Без входа главная часто отдаёт пустую ленту — берём случайные темы из поиска YouTube
+    if not found:
+        queries = list(VIDEO_RANDOM_QUERIES)
+        random.shuffle(queries)
+        for query in queries[:2]:
+            html = await load(VIDEO_SEARCH_URL, {"search_query": query, "hl": "ru", "gl": "RU"})
+            if not html:
+                continue
+            for video in parse_youtube_home(html):
+                found.setdefault(video["id"], video["title"])
+            if len(found) >= 20:
+                break
+
+    items = [{"id": vid, "title": title} for vid, title in found.items()]
+    log.info("Видео дня: в подборке YouTube видео: %d", len(items))
     return items
 
 
@@ -2058,7 +2128,55 @@ def pick_video_of_day(items: list[dict[str, str]], posted_ids: list[str] | None 
     pool = fresh or [v for v in items if v["id"] != (seen[-1] if seen else "")]
     if not pool:
         pool = list(items)
-    return random.choice(pool)
+    # русские — в приоритете, но если русских нет, берём любое рандомное
+    russian = [v for v in pool if RUSSIAN_TITLE_RE.search(str(v.get("title") or ""))]
+    return random.choice(russian or pool)
+
+
+DEFAULT_VIDEO_TIME = "12:00"
+
+
+def video_due(time_str: Any, last_posted: float, now: float) -> bool:
+    """Пора ли постить: ежедневно в HH:MM по МСК (по умолчанию 12:00)."""
+    t = normalize_video_time(time_str) or DEFAULT_VIDEO_TIME
+    hh, mm = (int(x) for x in t.split(":"))
+    now_msk = datetime.fromtimestamp(now, MSK_TZ)
+    target_today = now_msk.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    target = target_today.timestamp()
+    if last_posted <= 0:
+        # Ещё ни разу не постили — ждём выбранное время (если оно уже прошло сегодня, постим сразу)
+        return now >= target
+    if target > now:
+        target = (target_today - timedelta(days=1)).timestamp()
+    return last_posted < target
+
+
+async def save_video_state() -> None:
+    if REMOTE:
+        await save_video_state_remote()
+    else:
+        save_local_video_state()
+
+
+async def process_video_post_now_trigger() -> bool:
+    """Кнопка «Выложить сейчас» с сайта: settings.video_post_now (мс) новее state.last_trigger."""
+    if not bot.is_ready():
+        return False
+    if REMOTE and not VIDEO_STATE_LOADED:
+        await load_video_state_remote()
+    latest = 0
+    for cfg in CONFIG.values():
+        val = _to_int(cfg.get("video_post_now")) or 0
+        if val > latest:
+            latest = val
+    if latest <= int(VIDEO_STATE.get("last_trigger") or 0):
+        return False
+    VIDEO_STATE["last_trigger"] = latest
+    log.info("Видео дня: нажата кнопка «Выложить сейчас» — публикую сразу")
+    posted = await maybe_post_video_of_day(force=True)
+    if not posted:
+        await save_video_state()
+    return posted
 
 
 def build_video_of_day_view(video: dict[str, str]) -> discord.ui.LayoutView:
@@ -2075,26 +2193,28 @@ def build_video_of_day_view(video: dict[str, str]) -> discord.ui.LayoutView:
     return view
 
 
-async def maybe_post_video_of_day(now: float | None = None) -> bool:
+async def maybe_post_video_of_day(now: float | None = None, force: bool = False) -> bool:
     if not bot.is_ready():
         return False
     current = time.time() if now is None else float(now)
     if REMOTE and not VIDEO_STATE_LOADED:
         await load_video_state_remote()
     last = float(VIDEO_STATE.get("last_posted") or 0.0)
-    if last > 0 and current - last < VIDEO_INTERVAL_SECONDS:
-        return False
     targets: list[Any] = []
     for guild in bot.guilds:
         try:
-            channel = video_channel_for_guild(guild, guild_config(guild.id))
+            cfg = guild_config(guild.id)
+            channel = video_channel_for_guild(guild, cfg)
         except Exception:
             channel = None
-        if channel is not None:
+            cfg = {}
+        if channel is None:
+            continue
+        if force or video_due(cfg.get("video_time"), last, current):
             targets.append(channel)
     if not targets:
         return False
-    items = await get_youtube_videos(now=current)
+    items = await get_youtube_videos(force=force, now=current)
     video = pick_video_of_day(items, list(VIDEO_STATE.get("posted_ids") or []))
     if video is None:
         log.warning("Видео дня: подходящих видео не нашлось — попробую позже")
@@ -2112,25 +2232,24 @@ async def maybe_post_video_of_day(now: float | None = None) -> bool:
     posted_ids.append(video["id"])
     VIDEO_STATE["posted_ids"] = posted_ids[-30:]
     VIDEO_STATE["last_posted"] = current
-    if REMOTE:
-        await save_video_state_remote()
-    else:
-        save_local_video_state()
+    await save_video_state()
     log.info("Видео дня отправлено: «%s» (%s)", video["title"][:80], video["id"])
     return True
 
 
-@tasks.loop(minutes=5)
+@tasks.loop(seconds=30)
 async def video_of_day_loop() -> None:
     try:
+        await process_video_post_now_trigger()
         await maybe_post_video_of_day()
     except Exception:
         log.exception("Ошибка видео дня")
 
 
 async def video_of_day_kick() -> None:
-    """Первый запуск проверки сразу после старта бота (не ждём 5 минут)."""
+    """Первый запуск проверки сразу после старта бота."""
     try:
+        await process_video_post_now_trigger()
         await maybe_post_video_of_day()
     except Exception:
         log.exception("Ошибка первого запуска видео дня")
