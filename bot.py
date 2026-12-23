@@ -340,13 +340,19 @@ def balance_add(guild_id: int, user_id: int, amount: int, allow_negative: bool =
 
 
 def balance_top(guild_id: int, limit: int = 5) -> list[tuple[int, int]]:
-    users = BALANCES.get(str(guild_id), {})
-    rows: list[tuple[int, int]] = []
-    for uid_raw, amount in users.items():
+    totals: dict[int, int] = {}
+    for uid_raw, amount in BALANCES.get(str(guild_id), {}).items():
         uid = _to_int(uid_raw)
         if uid is not None and amount > 0:
-            rows.append((uid, amount))
-    rows.sort(key=lambda item: (-item[1], item[0]))
+            totals[uid] = totals.get(uid, 0) + amount
+    for uid_raw, entry in PROGRESS.get(str(guild_id), {}).items():
+        if not isinstance(entry, dict):
+            continue
+        uid = _to_int(uid_raw)
+        bank = _to_int(entry.get("bank")) or 0
+        if uid is not None and bank > 0:
+            totals[uid] = totals.get(uid, 0) + bank
+    rows = sorted(totals.items(), key=lambda item: (-item[1], item[0]))
     return rows[:limit]
 
 
@@ -476,8 +482,10 @@ def normalize_progress(raw: Any) -> dict[str, dict[str, dict[str, int]]]:
                 continue
             quota = max(0, _to_int(entry.get("work_quota")) or 0)
             poop = max(0, _to_int(entry.get("poop")) or 0)
-            if quota > 0 or poop > 0:
-                clean[str(uid)] = {"work_quota": quota, "poop": poop}
+            bank = max(0, _to_int(entry.get("bank")) or 0)
+            jerk = max(0, _to_int(entry.get("jerk")) or 0)
+            if quota > 0 or poop > 0 or bank > 0 or jerk > 0:
+                clean[str(uid)] = {"work_quota": quota, "poop": poop, "bank": bank, "jerk": jerk}
         if clean:
             out[str(gid)] = clean
     return out
@@ -517,16 +525,16 @@ def progress_get(guild_id: int, user_id: int) -> dict[str, int]:
     entry = PROGRESS.get(str(guild_id), {}).get(str(user_id))
     if isinstance(entry, dict):
         return entry
-    return {"work_quota": 0, "poop": 0}
+    return {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0}
 
 
 def progress_set(guild_id: int, user_id: int, key: str, value: int) -> None:
     global PROGRESS_DIRTY, PROGRESS_VERSION
     gid, uid = str(guild_id), str(user_id)
     users = PROGRESS.setdefault(gid, {})
-    entry = users.setdefault(uid, {"work_quota": 0, "poop": 0})
+    entry = users.setdefault(uid, {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0})
     entry[key] = max(0, int(value))
-    if entry.get("work_quota", 0) == 0 and entry.get("poop", 0) == 0:
+    if all(int(entry.get(k, 0)) == 0 for k in ("work_quota", "poop", "bank", "jerk")):
         users.pop(uid, None)
         if not users:
             PROGRESS.pop(gid, None)
@@ -2018,17 +2026,21 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("балтоп", "баланстоп", "🏆", "топ-5 по обезьянкам"),
     ("кража", "украсть", "🥷", "украсть обезьянок у участника"),
     ("перевести", "перевод, сбп, перекинуть", "💸", "перевести обезьянок (комиссия 10%)"),
+    ("банк", "", "🏦", "банк: пополнить или снять электронных обезьянок"),
     ("какать", "покакать, срать, посрать", "💩", "покакать и добавить в прогресс"),
     ("топкакунов", "топкакашек, топкакашки, топсрунов, какашкитоп, срунытоп", "💩", "топ-5 по какашкам"),
     ("67", "", "🖕", "грубый мем 67"),
+    ("порно", "", "🔞", "ссылка на порно"),
+    ("дрочить", "дрочка", "💦", "дрочка: кончить и добавить в прогресс"),
+    ("топдрочунов", "дрочкатопц, топдрочил", "💦", "топ-5 по дрочке"),
     ("команды", "", "📖", "список команд"),
 )
 
 
 HELP_PAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("🎮 Развлечения", ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "67")),
-    ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "перевести")),
-    ("🎰 Казино, 💩 какашки и прочее", ("казино", "какать", "топкакунов", "команды")),
+    ("🎮 Развлечения", ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "67", "порно")),
+    ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "перевести", "банк")),
+    ("🎰 Казино, 💩 какашки и прочее", ("казино", "какать", "топкакунов", "дрочить", "топдрочунов", "команды")),
 )
 
 
@@ -2668,6 +2680,223 @@ async def sbp(ctx: commands.Context, target: str = "", amount: str = "") -> None
 @app_commands.describe(target="Ник или @упоминание получателя", amount="Сколько обезьянок или «всё»")
 async def perekinut(ctx: commands.Context, target: str = "", amount: str = "") -> None:
     await say_transfer(ctx, target, amount)
+
+
+BANK_DEPOSIT_WORDS = ("пополнить", "положить", "внести", "закинуть")
+BANK_WITHDRAW_WORDS = ("снять", "вывести", "обналичить")
+
+
+async def say_bank(ctx: commands.Context, action_raw: str = "", amount_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    action = str(action_raw).strip().casefold()
+    cash = balance_get(ctx.guild.id, ctx.author.id)
+    bank = int(progress_get(ctx.guild.id, ctx.author.id).get("bank", 0) or 0)
+    if not action:
+        await ctx.reply(
+            f"🏦 В банке: **{format_monkeys(bank)}**\n"
+            f"🐵 Наличные: **{format_monkeys(cash)}**\n"
+            "💡 `!банк пополнить 100` · `!банк снять всё`",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    deposit = action in BANK_DEPOSIT_WORDS
+    withdraw = action in BANK_WITHDRAW_WORDS
+    if not deposit and not withdraw:
+        await ctx.reply(
+            "🏦 Что сделать с банком? `!банк пополнить 100` или `!банк снять всё`",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    cleaned = str(amount_raw).strip().replace(" ", "").replace("_", "").replace("ё", "е")
+    word = cleaned.casefold()
+    source = cash if deposit else bank
+    if word in ("все", "всё"):
+        if source <= 0:
+            text = "🐵 Наличных нет — нечего класть в банк." if deposit else "🏦 В банке пусто — нечего снимать."
+            await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
+            return
+        amount = source
+    else:
+        amount = _to_int(cleaned)
+        if amount is None or amount <= 0:
+            hint = "!банк пополнить 100" if deposit else "!банк снять 100"
+            await ctx.reply(
+                f"🏦 Напиши сумму числом или `всё`: `{hint}`",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        if amount > source:
+            if deposit:
+                text = (
+                    f"🐵 Недостаточно наличных: на руках **{format_monkeys(cash)}**,"
+                    f" а положить хочешь **{format_monkeys(amount)}**."
+                )
+            else:
+                text = (
+                    f"🏦 В банке меньше: на счёте **{format_monkeys(bank)}**,"
+                    f" а снять хочешь **{format_monkeys(amount)}**."
+                )
+            await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
+            return
+    if deposit:
+        new_cash = balance_add(ctx.guild.id, ctx.author.id, -amount)
+        new_bank = progress_add(ctx.guild.id, ctx.author.id, "bank", amount)
+        embed = discord.Embed(
+            title="🏦 Пополнение банка",
+            description=(
+                f"💳 Положил в банк: **{format_monkeys(amount)}**\n"
+                f"🏦 В банке: **{format_monkeys(new_bank)}**\n"
+                f"🐵 Наличные: **{format_monkeys(new_cash)}**"
+            ),
+            color=discord.Color.green(),
+        )
+    else:
+        new_bank = progress_add(ctx.guild.id, ctx.author.id, "bank", -amount)
+        new_cash = balance_add(ctx.guild.id, ctx.author.id, amount)
+        embed = discord.Embed(
+            title="🏦 Снятие со счёта",
+            description=(
+                f"💵 Снял из банка: **{format_monkeys(amount)}**\n"
+                f"🐵 Наличные: **{format_monkeys(new_cash)}**\n"
+                f"🏦 В банке: **{format_monkeys(new_bank)}**"
+            ),
+            color=discord.Color.blurple(),
+        )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="банк", description="Банк: пополнить или снять электронных обезьянок")
+@app_commands.describe(action="пополнить или снять", amount="Сумма или «всё»")
+async def bank(ctx: commands.Context, action: str = "", amount: str = "") -> None:
+    await say_bank(ctx, action, amount)
+
+
+PORNO_URL = "https://rt.pornhub.org/"
+
+
+@bot.hybrid_command(name="порно", description="Ссылка для взрослых 🔞")
+async def porno(ctx: commands.Context) -> None:
+    await ctx.reply(PORNO_URL, allowed_mentions=discord.AllowedMentions.none())
+
+
+JERK_MAX_ML = 1001
+JERK_MESSAGES: tuple[str, ...] = (
+    "💦 Кончил слабо",
+    "🤤 Обкончался",
+    "💦 Камшотик",
+    "🔥 Мега шот",
+    "🫙 Сухой выстрел",
+    "😪 Ни капли",
+    "⛲ Фонтан до потолка",
+    "🎯 Снайперский залп",
+    "💧 Капля в море",
+    "💥 Мощный выстрел",
+    "🌊 Струя на полкомнаты",
+    "😂 Слабовато, братан",
+    "🚰 Кран сорвало",
+    "🏞️ Водопад, блин",
+    "😑 Опять сухарь",
+    "🎇 Плотный заряд",
+    "🧻 Держи салфетку",
+    "💦 Неплохой настрел",
+    "🌊 Ты всю комнату залил",
+    "🍾 Полторашка!",
+)
+
+
+def format_volume(ml: int) -> str:
+    ml = max(0, int(ml))
+    liters, rem = divmod(ml, 1000)
+    if liters and rem:
+        return f"{liters} л {rem} мл"
+    if liters:
+        return f"{liters} л"
+    return f"{rem} мл"
+
+
+async def say_jerk(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    ml = random.randint(0, JERK_MAX_ML)
+    total = progress_add(ctx.guild.id, ctx.author.id, "jerk", ml)
+    text = (
+        f"{random.choice(JERK_MESSAGES)} — **{format_volume(ml)}**\n"
+        f"💦 Всего накончено: **{format_volume(total)}**"
+    )
+    await ctx.reply(text, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="дрочить", description="Подрочить и добавить в прогресс")
+async def drochit(ctx: commands.Context) -> None:
+    await say_jerk(ctx)
+
+
+@bot.hybrid_command(name="дрочка", description="Подрочить и добавить в прогресс")
+async def drochka(ctx: commands.Context) -> None:
+    await say_jerk(ctx)
+
+
+def jerk_top(guild_id: int, limit: int = 5) -> list[tuple[int, int]]:
+    users = PROGRESS.get(str(guild_id), {})
+    rows: list[tuple[int, int]] = []
+    for uid_raw, entry in users.items():
+        if not isinstance(entry, dict):
+            continue
+        uid = _to_int(uid_raw)
+        ml = _to_int(entry.get("jerk")) or 0
+        if uid is not None and ml > 0:
+            rows.append((uid, ml))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return rows[:limit]
+
+
+def build_jerktop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]]) -> discord.Embed:
+    embed = discord.Embed(
+        title="💦 Топ-5 — дрочуны",
+        color=discord.Color.from_rgb(0, 170, 255),
+    )
+    medals = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣")
+    lines: list[str] = []
+    for index, (user_id, ml) in enumerate(rows[:5]):
+        member = guild.get_member(user_id) if guild is not None else None
+        if member is not None:
+            name = getattr(member, "display_name", None) or member.name
+        else:
+            name = f"участник {user_id}"
+        safe_name = discord.utils.escape_markdown(name)[:32]
+        lines.append(f"{medals[index]} **{safe_name}** — {format_volume(ml)}")
+    embed.description = "\n".join(lines)
+    embed.set_footer(text=f"Всего дрочунов: {len(jerk_top(guild.id, 100000)) if guild else 0}")
+    return embed
+
+
+async def say_jerk_top(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = jerk_top(ctx.guild.id, 5)
+    embed = build_jerktop_embed(ctx.guild, rows)
+    if not rows:
+        embed.description = "Пока никто не дрочил — начни с `!дрочка`!"
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="топдрочунов", description="Топ-5 по дрочке")
+async def topdrochunov(ctx: commands.Context) -> None:
+    await say_jerk_top(ctx)
+
+
+@bot.hybrid_command(name="дрочкатопц", description="Топ-5 по дрочке")
+async def drochkatopc(ctx: commands.Context) -> None:
+    await say_jerk_top(ctx)
+
+
+@bot.hybrid_command(name="топдрочил", description="Топ-5 по дрочке")
+async def topdrochil(ctx: commands.Context) -> None:
+    await say_jerk_top(ctx)
 
 
 @bot.event
