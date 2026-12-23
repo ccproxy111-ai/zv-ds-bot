@@ -86,7 +86,8 @@
       "pee": 0,
       "poop": 24226,
       "rights": [
-        "slowmode"
+        "slowmode",
+        "private_1"
       ],
       "trash": 0,
       "work_level": 1,
