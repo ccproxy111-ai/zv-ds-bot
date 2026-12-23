@@ -94,6 +94,7 @@ DEFAULT_GUILD: dict[str, Any] = {
     "channels": {},
     "log_channel_id": None,
     "cooldowns": {},
+    "blocked_commands": {},
 }
 
 COOLDOWN_DEFAULT = 0.0
@@ -123,6 +124,21 @@ def normalize_cooldowns(raw: Any) -> dict[str, float]:
         seconds = _to_seconds(value)
         if seconds > 0:
             out[str(name).strip().casefold()] = seconds
+    return out
+
+
+def normalize_blocked_commands(raw: Any) -> dict[str, list[str]]:
+    """Заблокированные команды по каналам: {channel_id: ["команда", ...]}."""
+    out: dict[str, list[str]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for cid_raw, names in raw.items():
+        cid = _to_int(cid_raw)
+        if cid is None or not isinstance(names, list):
+            continue
+        clean = sorted({str(n).strip().casefold() for n in names if str(n).strip()})
+        if clean:
+            out[str(cid)] = clean
     return out
 
 
@@ -224,6 +240,7 @@ def normalize_guild(raw: Any) -> dict[str, Any]:
         "channels": overrides,
         "log_channel_id": _to_int(src.get("log_channel_id")),
         "cooldowns": normalize_cooldowns(src.get("cooldowns")),
+        "blocked_commands": normalize_blocked_commands(src.get("blocked_commands")),
     }
 
 
@@ -727,6 +744,14 @@ def rules_for_channel(cfg: dict[str, Any], channel: Any) -> dict[str, bool]:
     return default if isinstance(default, dict) else DEFAULT_RULES
 
 
+def blocked_commands_for_channel(cfg: dict[str, Any], channel: Any) -> set[str]:
+    """Множество заблокированных команд (в нижнем регистре) для канала/ветки."""
+    cid = channel.parent_id if isinstance(channel, discord.Thread) else getattr(channel, "id", None)
+    blocks = cfg.get("blocked_commands") or {}
+    names = blocks.get(str(cid)) if cid is not None else None
+    return set(names) if isinstance(names, list) else set()
+
+
 class GitHubStore:
     API = "https://api.github.com"
     TIMEOUT = aiohttp.ClientTimeout(total=25)
@@ -920,6 +945,9 @@ async def config_sync_loop() -> None:
 
 
 def build_command_catalog() -> list[dict[str, Any]]:
+    global _COMMAND_CATALOG_CACHE
+    if _COMMAND_CATALOG_CACHE is not None:
+        return _COMMAND_CATALOG_CACHE
     catalog: dict[str, dict[str, Any]] = {}
     for command in bot.commands:
         catalog[command.name] = {
@@ -936,7 +964,8 @@ def build_command_catalog() -> list[dict[str, Any]]:
         item["slash"] = True
         if command.description:
             item["description"] = command.description
-    return [catalog[name] for name in sorted(catalog)]
+    _COMMAND_CATALOG_CACHE = [catalog[name] for name in sorted(catalog)]
+    return _COMMAND_CATALOG_CACHE
 
 
 def build_state_core() -> dict[str, Any]:
@@ -1036,21 +1065,44 @@ async def log_deletion(message: discord.Message, reasons: list[str], deleted: bo
 
 
 UNKNOWN_COMMAND_PREFIXES = ("!", "/")
+_KNOWN_COMMAND_NAMES: set[str] | None = None
+_COMMAND_NAME_INDEX: tuple[tuple[str, ...], dict[str, str]] | None = None
+_COMMAND_CATALOG_CACHE: list[dict[str, Any]] | None = None
+_HELP_PAGES_CACHE: list[tuple[str, list[tuple[str, str, str, str]]]] | None = None
+
+
+def refresh_command_caches() -> None:
+    """Сбрасывает кэши списков команд (после регистрации/синхронизации команд)."""
+    global _KNOWN_COMMAND_NAMES, _COMMAND_NAME_INDEX, _COMMAND_CATALOG_CACHE, _HELP_PAGES_CACHE
+    _KNOWN_COMMAND_NAMES = None
+    _COMMAND_NAME_INDEX = None
+    _COMMAND_CATALOG_CACHE = None
+    _HELP_PAGES_CACHE = None
 
 
 def known_command_names() -> set[str]:
-    names = {cmd.name.casefold() for cmd in bot.commands}
-    for cmd in bot.tree.get_commands():
-        names.add(cmd.name.casefold())
-    return names
+    global _KNOWN_COMMAND_NAMES
+    if _KNOWN_COMMAND_NAMES is None:
+        names = {cmd.name.casefold() for cmd in bot.commands}
+        for cmd in bot.tree.get_commands():
+            names.add(cmd.name.casefold())
+        _KNOWN_COMMAND_NAMES = names
+    return _KNOWN_COMMAND_NAMES
+
+
+def command_name_index() -> tuple[tuple[str, ...], dict[str, str]]:
+    global _COMMAND_NAME_INDEX
+    if _COMMAND_NAME_INDEX is None:
+        names = tuple(sorted({cmd.name for cmd in bot.commands}))
+        _COMMAND_NAME_INDEX = (names, {n.casefold(): n for n in names})
+    return _COMMAND_NAME_INDEX
 
 
 def suggest_command_name(name: str) -> str | None:
     key = name.strip().casefold()
     if not key:
         return None
-    names = sorted({cmd.name for cmd in bot.commands})
-    folded = {n.casefold(): n for n in names}
+    names, folded = command_name_index()
     if key in folded:
         return None
     # укороченная команда — начало существующей
@@ -1065,7 +1117,8 @@ def suggest_command_name(name: str) -> str | None:
     return None
 
 
-def build_unknown_command_reply(content: str) -> str | None:
+def parse_command_token(content: str) -> tuple[str, str] | None:
+    """Возвращает (префикс, имя_команды) или None."""
     text = (content or "").strip()
     if not text or text[0] not in UNKNOWN_COMMAND_PREFIXES:
         return None
@@ -1076,14 +1129,38 @@ def build_unknown_command_reply(content: str) -> str | None:
     name = rest.split()[0]
     if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", name):
         return None
-    if name.casefold() in known_command_names():
+    return prefix, name
+
+
+def build_unknown_command_reply(content: str, parsed: tuple[str, str] | None = None) -> str | None:
+    token = parsed if parsed is not None else parse_command_token(content)
+    if token is None:
         return None
-    suggestion = suggest_command_name(name)
+    prefix, name = token
+    key = name.casefold()
+    if key in known_command_names():
+        return None
+    suggestion = suggest_command_name(key)
     lines = [f"❓ Неизвестная команда: **{prefix}{name}**"]
     if suggestion:
         lines.append(f"💡 Возможно, вы имели в виду: **{prefix}{suggestion}**")
     lines.append("📖 Чтобы узнать все команды, напиши **!команды**")
     return "\n".join(lines)
+
+
+async def delete_blocked_command_message(message: discord.Message) -> None:
+    try:
+        await message.delete()
+    except discord.NotFound:
+        pass
+    except discord.Forbidden:
+        log.warning(
+            "Нет права «Управление сообщениями» для удаления заблокированной команды в #%s (сервер %s)",
+            getattr(message.channel, "name", getattr(message.channel, "id", "?")),
+            getattr(message.guild, "id", "?"),
+        )
+    except discord.HTTPException:
+        log.debug("Не удалось удалить сообщение с заблокированной командой", exc_info=True)
 
 
 @bot.event
@@ -1092,22 +1169,29 @@ async def on_message(message: discord.Message) -> None:
         return
 
     content = message.content or ""
+    parsed = parse_command_token(content)
+    guild_cfg = guild_config(message.guild.id)
+    # Заблокированная в этом канале команда: удаляем сообщение и не отвечаем
+    if parsed is not None and parsed[1].casefold() in blocked_commands_for_channel(guild_cfg, message.channel):
+        await delete_blocked_command_message(message)
+        return
+
     if content.startswith(bot.command_prefix):
         ctx = await bot.get_context(message)
         if ctx.valid:
             await bot.invoke(ctx)
             return
-        reply_text = build_unknown_command_reply(content)
+        reply_text = build_unknown_command_reply(content, parsed)
         if reply_text:
             await message.reply(reply_text, allowed_mentions=discord.AllowedMentions.none())
             return
     elif content.startswith("/"):
-        reply_text = build_unknown_command_reply(content)
+        reply_text = build_unknown_command_reply(content, parsed)
         if reply_text:
             await message.reply(reply_text, allowed_mentions=discord.AllowedMentions.none())
             return
 
-    rules = rules_for_channel(guild_config(message.guild.id), message.channel)
+    rules = rules_for_channel(guild_cfg, message.channel)
     if not any(rules.values()):
         return
     reasons = moderation_reasons(message, rules)
@@ -1526,6 +1610,32 @@ if not REMOTE:
     load_local_command_cooldowns()
 
 bot.add_check(check_command_cooldown, call_once=True)
+
+
+async def check_blocked_interaction(interaction: discord.Interaction) -> bool:
+    """Слэш-команды в заблокированном для канала списке молча не выполняются."""
+    guild = getattr(interaction, "guild", None)
+    channel = getattr(interaction, "channel", None)
+    if guild is None or channel is None:
+        return True
+    cmd = getattr(interaction, "command", None)
+    name = getattr(cmd, "qualified_name", None) or getattr(cmd, "name", None)
+    if not name:
+        return True
+    try:
+        blocked = blocked_commands_for_channel(guild_config(guild.id), channel)
+    except Exception:
+        return True
+    if name.casefold() in blocked:
+        log.info(
+            "Команда /%s заблокирована в канале %s (сервер %s) — не отвечаю",
+            name, getattr(channel, "id", "?"), guild.id,
+        )
+        return False
+    return True
+
+
+bot.tree.interaction_check = check_blocked_interaction
 
 
 async def say_hi(ctx: commands.Context) -> None:
@@ -2118,6 +2228,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("казино", "каз, деп", "🎰", "ставка: удвоить или проиграть"),
     ("балтоп", "баланстоп", "🏆", "топ-5 по обезьянкам"),
     ("кража", "украсть", "🥷", "украсть обезьянок у участника"),
+    ("дуэль", "", "⚔️", "вызвать участника на дуэль (со ставкой или без)"),
     ("ограбление", "граба", "🦹", "ограбить банк: 2500–10000 или штраф"),
     ("перевести", "перевод, сбп, перекинуть", "💸", "перевести обезьянок (комиссия 10%)"),
     ("банк", "", "🏦", "банк: пополнить или снять электронных обезьянок"),
@@ -2140,7 +2251,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
 
 HELP_PAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("🎮 Развлечения", ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "iq", "67", "порно")),
-    ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "ограбление", "перевести", "банк")),
+    ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "дуэль", "ограбление", "перевести", "банк")),
     ("🎰 Казино, 💩 какашки и прочее", (
         "казино", "какать", "топкакунов", "дрочить", "топдрочунов", "поссать", "топсыкунов",
         "рыгнуть", "топрыгачей", "пук", "топпердунов", "команды",
@@ -2155,6 +2266,9 @@ def _help_row_line(row: tuple[str, str, str, str]) -> str:
 
 
 def help_pages() -> list[tuple[str, list[tuple[str, str, str, str]]]]:
+    global _HELP_PAGES_CACHE
+    if _HELP_PAGES_CACHE is not None:
+        return _HELP_PAGES_CACHE
     rows_by_name = {row[0]: row for row in HELP_COMMANDS}
     used: set[str] = set()
     pages: list[tuple[str, list[tuple[str, str, str, str]]]] = []
@@ -2174,6 +2288,7 @@ def help_pages() -> list[tuple[str, list[tuple[str, str, str, str]]]]:
             pages[-1] = (title, rows + rest)
         else:
             pages.append(("📖 Команды", rest))
+    _HELP_PAGES_CACHE = pages
     return pages
 
 
@@ -3383,6 +3498,15 @@ IQ_PHRASES: tuple[tuple[int, int, tuple[str, ...]], ...] = (
 )
 
 
+IQ_WEIGHT_POWER = 2.5  # перекос распределения в сторону маленького IQ
+
+
+def roll_iq(value: float | None = None) -> int:
+    """Случайный IQ 0..300 с перекосом к маленьким значениям (высокий — редкость)."""
+    roll = random.random() if value is None else max(0.0, min(0.999999, float(value)))
+    return min(IQ_MAX, int(round(IQ_MAX * (roll ** IQ_WEIGHT_POWER))))
+
+
 def iq_phrase(iq: int) -> str:
     for low, high, phrases in IQ_PHRASES:
         if low <= iq <= high:
@@ -3391,7 +3515,7 @@ def iq_phrase(iq: int) -> str:
 
 
 async def say_iq(ctx: commands.Context) -> None:
-    iq = random.randint(0, IQ_MAX)
+    iq = roll_iq()
     phrase = iq_phrase(iq)
     await ctx.reply(
         f"🧠 Ваш IQ - {iq} — {phrase}",
@@ -3677,6 +3801,398 @@ async def topperdunyar_cmd(ctx: commands.Context) -> None:
 @bot.hybrid_command(name="топпердунщиков", description="Топ-5 по пукам")
 async def topperdunshchikov_cmd(ctx: commands.Context) -> None:
     await say_fart_top(ctx)
+
+
+# ═══════════════════════ ⚔️ ДУЭЛЬ ═══════════════════════
+DUEL_TIMEOUT = 60.0
+DUEL_COLOR = discord.Color.from_rgb(255, 196, 0)
+DUEL_MISS_COLOR = discord.Color.from_rgb(255, 140, 0)
+DUEL_GRAY = discord.Color.from_rgb(110, 113, 125)
+DUEL_BUSY: set[tuple[int, int]] = set()
+
+
+def _duel_name(member: Any) -> str:
+    name = getattr(member, "display_name", None) or getattr(member, "name", None) or f"участник {getattr(member, 'id', '?')}"
+    return discord.utils.escape_markdown(str(name))[:32]
+
+
+def _duel_busy(guild_id: int, user_id: int) -> bool:
+    return (guild_id, user_id) in DUEL_BUSY
+
+
+def _duel_release(duel: "DuelState") -> None:
+    DUEL_BUSY.discard((duel.guild.id, duel.challenger.id))
+    DUEL_BUSY.discard((duel.guild.id, duel.target.id))
+
+
+class DuelState:
+    def __init__(
+        self,
+        guild: discord.Guild,
+        channel: Any,
+        challenger: Any,
+        target: Any,
+        bet: int,
+    ) -> None:
+        self.guild = guild
+        self.channel = channel
+        self.challenger = challenger
+        self.target = target
+        self.bet = bet
+        self.stage = "pending"  # pending -> shooting -> finished / declined / expired / cancelled
+        self.order: list[Any] = [target, challenger]
+        self.turn_index = 0
+        self.winner_id: int | None = None
+        self.uid = f"{int(time.time() * 1000) % 10_000_000}{random.randint(1000, 9999)}"
+        self.message: Any = None
+
+    def shooter(self) -> Any:
+        return self.order[self.turn_index]
+
+    def opponent(self) -> Any:
+        return self.order[1 - self.turn_index]
+
+
+def parse_duel_bet(raw: Any, balance: int) -> tuple[int | None, str]:
+    cleaned = str(raw if raw is not None else "").strip().replace(" ", "").replace("_", "").replace("ё", "е")
+    if not cleaned:
+        return 0, ""
+    word = cleaned.casefold()
+    if word in ("все", "всё"):
+        if balance <= 0:
+            return None, (
+                "⚔️ Для ставки «всё» нужны обезьянки на счету — "
+                f"сейчас наличных: **{format_monkeys(balance)}**."
+            )
+        return balance, ""
+    amount = _to_int(cleaned)
+    if amount is None or amount <= 0:
+        return None, "⚔️ Ставка должна быть целым числом обезьянок или «всё» — например, `!дуэль @ник 100`."
+    return amount, ""
+
+
+def build_duel_challenge_embed(duel: DuelState) -> discord.Embed:
+    challenger_name = _duel_name(duel.challenger)
+    target_name = _duel_name(duel.target)
+    bet_line = (
+        f"💰 Ставка: **{format_monkeys(duel.bet)}** — победитель забирает всё!"
+        if duel.bet > 0
+        else "💰 Ставка: **без ставки** — сражаемся за честь и славу!"
+    )
+    embed = discord.Embed(
+        title="⚔️ Дуэль! Брошена перчатка!",
+        description=(
+            f"**{challenger_name}** вызывает **{target_name}** на дуэль!\n"
+            f"{bet_line}\n\n"
+            f"⏳ У **{target_name}** есть **{int(DUEL_TIMEOUT)} секунд**, чтобы принять вызов.\n"
+            f"Нажимать кнопки может только **{target_name}**."
+        ),
+        color=DUEL_COLOR,
+    )
+    attach_image(embed, "duel")
+    return embed
+
+
+def build_duel_shot_embed(duel: DuelState) -> discord.Embed:
+    shooter = duel.shooter()
+    other = duel.opponent()
+    bet_line = (
+        f"💰 На кону: **{format_monkeys(duel.bet)}**"
+        if duel.bet > 0
+        else "💰 Дуэль без ставки"
+    )
+    embed = discord.Embed(
+        title="🔫 Дуэль началась!",
+        description=(
+            f"**{_duel_name(duel.challenger)}** ⚔️ **{_duel_name(duel.target)}**\n"
+            f"{bet_line}\n\n"
+            f"🎯 Сейчас стреляет **{_duel_name(shooter)}**!\n"
+            f"Жми «Выстрел» — и посмотрим, попадёшь ли ты в **{_duel_name(other)}**."
+        ),
+        color=DUEL_COLOR,
+    )
+    attach_image(embed, "duel")
+    return embed
+
+
+def build_duel_miss_embed(duel: DuelState, shooter: Any) -> discord.Embed:
+    other = duel.opponent()
+    embed = discord.Embed(
+        title="💨 Промах!",
+        description=(
+            f"🔫 **{_duel_name(shooter)}** жмёт на курок...\n"
+            "💨 Пуля ушла в молоко!\n\n"
+            f"🎯 Теперь стреляет **{_duel_name(other)}**!"
+        ),
+        color=DUEL_MISS_COLOR,
+    )
+    attach_image(embed, "duel")
+    return embed
+
+
+def build_duel_win_embed(duel: DuelState, winner: Any, loser: Any, winner_balance: int | None, loser_balance: int | None) -> discord.Embed:
+    description = (
+        f"🔫 **{_duel_name(winner)}** стреляет...\n"
+        f"💥 **Точное попадание!** **{_duel_name(loser)}** повержен(а).\n\n"
+        f"🏆 Победитель: **{_duel_name(winner)}**"
+    )
+    if duel.bet > 0:
+        description += (
+            f"\n💰 **{_duel_name(winner)}** забирает у **{_duel_name(loser)}** **{format_monkeys(duel.bet)}**!"
+            f"\n🐵 Баланс {_duel_name(winner)}: **{format_monkeys(winner_balance or 0)}**"
+            f"\n🐵 Баланс {_duel_name(loser)}: **{format_monkeys(loser_balance or 0)}**"
+        )
+    else:
+        description += "\n🎖️ Дуэль без ставки — победитель забирает только славу!"
+    embed = discord.Embed(title="🏆 Победа в дуэли!", description=description, color=discord.Color.green())
+    attach_image(embed, "duel")
+    return embed
+
+
+def build_duel_expired_embed(duel: DuelState, reason: str = "expired") -> discord.Embed:
+    target_name = _duel_name(duel.target)
+    challenger_name = _duel_name(duel.challenger)
+    if reason == "declined":
+        description = (
+            f"**{target_name}** отказался от дуэли. "
+            f"**{challenger_name}** победил без единого выстрела!"
+        )
+        title = "🏳️ Дуэль отменена"
+    elif reason == "cancelled":
+        description = "У одного из дуэлянтов не хватило обезьянок на ставку — дуэль отменена."
+        title = "⚔️ Дуэль отменена"
+    else:
+        description = (
+            f"**{target_name}** так и не принял(а) вызов от **{challenger_name}**. "
+            "Время вышло — предложение о дуэли истекло!"
+        )
+        title = "⌛ Время вышло!"
+    embed = discord.Embed(title=title, description=description, color=DUEL_GRAY)
+    attach_image(embed, "duel")
+    return embed
+
+
+class DuelChallengeView(discord.ui.View):
+    def __init__(self, duel: DuelState) -> None:
+        super().__init__(timeout=DUEL_TIMEOUT)
+        self.duel = duel
+        self.message: Any = None
+        self.accept_button = discord.ui.Button(
+            label="✅ Принять",
+            style=discord.ButtonStyle.success,
+            custom_id=f"duel:{duel.uid}:accept",
+        )
+        self.decline_button = discord.ui.Button(
+            label="❌ Отказаться",
+            style=discord.ButtonStyle.danger,
+            custom_id=f"duel:{duel.uid}:decline",
+        )
+        self.accept_button.callback = self.on_accept
+        self.decline_button.callback = self.on_decline
+        self.add_item(self.accept_button)
+        self.add_item(self.decline_button)
+
+    async def _not_target(self, interaction: discord.Interaction) -> None:
+        text = (
+            f"⛔ Это не твоя дуэль! Кнопки может нажимать только "
+            f"**{_duel_name(self.duel.target)}**."
+        )
+        try:
+            await interaction.response.send_message(text, ephemeral=True)
+        except discord.HTTPException:
+            pass
+
+    async def on_accept(self, interaction: discord.Interaction) -> None:
+        duel = self.duel
+        if interaction.user.id != duel.target.id:
+            await self._not_target(interaction)
+            return
+        if duel.stage != "pending":
+            try:
+                await interaction.response.send_message("Эта дуэль уже неактуальна.", ephemeral=True)
+            except discord.HTTPException:
+                pass
+            return
+        if duel.bet > 0:
+            challenger_balance = balance_get(duel.guild.id, duel.challenger.id)
+            target_balance = balance_get(duel.guild.id, duel.target.id)
+            if challenger_balance < duel.bet or target_balance < duel.bet:
+                duel.stage = "cancelled"
+                self.stop()
+                _duel_release(duel)
+                await interaction.response.edit_message(
+                    content="", embed=build_duel_expired_embed(duel, "cancelled"), view=None
+                )
+                return
+        self.stop()
+        duel.stage = "shooting"
+        duel.order = [duel.target, duel.challenger]
+        duel.turn_index = 0
+        duel.winner_id = duel.target.id if random.random() < 0.5 else duel.challenger.id
+        await interaction.response.edit_message(
+            content="", embed=build_duel_shot_embed(duel), view=DuelShotView(duel)
+        )
+
+    async def on_decline(self, interaction: discord.Interaction) -> None:
+        duel = self.duel
+        if interaction.user.id != duel.target.id:
+            await self._not_target(interaction)
+            return
+        if duel.stage != "pending":
+            try:
+                await interaction.response.send_message("Эта дуэль уже неактуальна.", ephemeral=True)
+            except discord.HTTPException:
+                pass
+            return
+        duel.stage = "declined"
+        self.stop()
+        _duel_release(duel)
+        await interaction.response.edit_message(
+            content="", embed=build_duel_expired_embed(duel, "declined"), view=None
+        )
+
+    async def on_timeout(self) -> None:
+        duel = self.duel
+        if duel.stage != "pending":
+            return
+        duel.stage = "expired"
+        _duel_release(duel)
+        message = self.message or duel.message
+        if message is None:
+            return
+        try:
+            await message.edit(content="", embed=build_duel_expired_embed(duel, "expired"), view=None)
+        except (discord.HTTPException, discord.NotFound):
+            pass
+
+
+class DuelShotView(discord.ui.View):
+    def __init__(self, duel: DuelState) -> None:
+        super().__init__(timeout=None)
+        self.duel = duel
+        self.message: Any = None
+        self.shoot_button = discord.ui.Button(
+            label="🔫 Выстрел",
+            style=discord.ButtonStyle.danger,
+            custom_id=f"duel:{duel.uid}:shoot:{duel.turn_index}",
+        )
+        self.shoot_button.callback = self.on_shoot
+        self.add_item(self.shoot_button)
+
+    async def on_shoot(self, interaction: discord.Interaction) -> None:
+        duel = self.duel
+        shooter = duel.shooter()
+        other = duel.opponent()
+        if interaction.user.id != shooter.id:
+            try:
+                await interaction.response.send_message(
+                    f"⛔ Сейчас не твой ход! Стреляет **{_duel_name(shooter)}**.",
+                    ephemeral=True,
+                )
+            except discord.HTTPException:
+                pass
+            return
+        if duel.stage != "shooting":
+            try:
+                await interaction.response.send_message("Дуэль уже завершена.", ephemeral=True)
+            except discord.HTTPException:
+                pass
+            return
+        self.stop()
+        if shooter.id == duel.winner_id:
+            duel.stage = "finished"
+            _duel_release(duel)
+            winner_balance = None
+            loser_balance = None
+            if duel.bet > 0:
+                loser_balance = balance_add(duel.guild.id, other.id, -duel.bet, allow_negative=True)
+                winner_balance = balance_add(duel.guild.id, shooter.id, duel.bet)
+            embed = build_duel_win_embed(duel, shooter, other, winner_balance, loser_balance)
+            await interaction.response.edit_message(content="", embed=embed, view=None)
+        else:
+            duel.turn_index += 1
+            embed = build_duel_miss_embed(duel, shooter)
+            await interaction.response.edit_message(content="", embed=embed, view=DuelShotView(duel))
+
+
+async def say_duel(ctx: commands.Context, target_raw: str = "", bet_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    target_text = str(target_raw or "").strip()
+    if not target_text:
+        await ctx.reply(
+            "⚔️ Напиши, кого вызвать на дуэль: `!дуэль @ник 100` (ставка необязательна) или `!дуэль Ник`.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    query = normalize_member_query(target_text)
+    target = resolve_member_by_query(ctx.guild, target_text)
+    if target is None:
+        await ctx.reply(
+            f"⚔️ Не нашёл участника «{query[:100]}» на сервере.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    if target.id == ctx.author.id:
+        await ctx.reply("⚔️ Нельзя вызвать на дуэль самого себя! Хотя это было бы эпично...")
+        return
+    if target.bot:
+        await ctx.reply("⚔️ С ботами не дуэлируются — у них же читы! 🤖")
+        return
+    guild_id = ctx.guild.id
+    if _duel_busy(guild_id, ctx.author.id) or _duel_busy(guild_id, target.id):
+        await ctx.reply(
+            "⚔️ Кто-то из вас уже участвует в другой дуэли — дождитесь её окончания.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    challenger_balance = balance_get(guild_id, ctx.author.id)
+    bet, error_text = parse_duel_bet(bet_raw, challenger_balance)
+    if bet is None:
+        await ctx.reply(error_text, allowed_mentions=discord.AllowedMentions.none())
+        return
+    if bet > 0:
+        if challenger_balance < bet:
+            await ctx.reply(
+                f"🐵 Недостаточно обезьянок для ставки: на счету **{format_monkeys(challenger_balance)}**,"
+                f" а ставка — **{format_monkeys(bet)}**.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        target_balance = balance_get(guild_id, target.id)
+        if target_balance < bet:
+            await ctx.reply(
+                f"⚔️ У **{_duel_name(target)}** недостаточно обезьянок для такой ставки:"
+                f" на счету **{format_monkeys(target_balance)}**.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+    DUEL_BUSY.add((guild_id, ctx.author.id))
+    DUEL_BUSY.add((guild_id, target.id))
+    duel = DuelState(ctx.guild, ctx.channel, ctx.author, target, bet)
+    view = DuelChallengeView(duel)
+    challenger_name = _duel_name(ctx.author)
+    content = f"{target.mention}, тебя вызывает на дуэль **{challenger_name}**! ⚔️"
+    try:
+        message = await ctx.reply(
+            content,
+            embed=build_duel_challenge_embed(duel),
+            view=view,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+    except discord.HTTPException:
+        _duel_release(duel)
+        log.exception("Не удалось отправить вызов на дуэль")
+        return
+    view.message = message
+    duel.message = message
+
+
+@bot.hybrid_command(name="дуэль", description="Вызвать участника на дуэль (со ставкой или без)")
+@app_commands.describe(target="Ник или @упоминание соперника", bet="Ставка в обезьянках (необязательно)")
+async def duel_cmd(ctx: commands.Context, target: str = "", bet: str = "") -> None:
+    await say_duel(ctx, target, bet)
 
 
 @bot.event
