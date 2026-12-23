@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-22T20:16:53+00:00",
+  "updated_at": "2026-12-23T11:26:30+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -205,6 +205,12 @@
       "slash": true
     },
     {
+      "name": "банк",
+      "description": "Банк: пополнить или снять электронных обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "вероятность",
       "description": "Случайная вероятность 1-100% для фразы",
       "prefix": true,
@@ -213,6 +219,24 @@
     {
       "name": "деп",
       "description": "Казино: удвоить ставку или проиграть",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "дрочить",
+      "description": "Подрочить и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "дрочка",
+      "description": "Подрочить и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "дрочкатопц",
+      "description": "Топ-5 по дрочке",
       "prefix": true,
       "slash": true
     },
@@ -289,6 +313,12 @@
       "slash": true
     },
     {
+      "name": "порно",
+      "description": "Ссылка для взрослых 🔞",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "посрать",
       "description": "Покакать и добавить в прогресс",
       "prefix": true,
@@ -339,6 +369,18 @@
     {
       "name": "срунытоп",
       "description": "Топ-5 по какашкам",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топдрочил",
+      "description": "Топ-5 по дрочке",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топдрочунов",
+      "description": "Топ-5 по дрочке",
       "prefix": true,
       "slash": true
     },
