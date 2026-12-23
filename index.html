@@ -139,7 +139,7 @@
   .setup { max-width: 620px; margin: 28px auto 0; }
   .field { margin-bottom: 16px; }
   .field-label { display: block; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); margin-bottom: 6px; }
-  input[type=text], input[type=password], select {
+  input[type=text], input[type=password], input[type=time], select {
     width: 100%;
     background: #1e1f22;
     border: 1px solid var(--border);
@@ -148,8 +148,9 @@
     padding: 10px 12px;
     font: inherit;
     outline: none;
+    color-scheme: dark;
   }
-  input[type=text]:focus, input[type=password]:focus, select:focus { border-color: var(--accent); }
+  input[type=text]:focus, input[type=password]:focus, input[type=time]:focus, select:focus { border-color: var(--accent); }
   select { cursor: pointer; }
   .form-actions { display: flex; gap: 10px; flex-wrap: wrap; }
   .error {
@@ -556,6 +557,8 @@
   /* ---------- Logs / settings tab ---------- */
   .log-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .log-pick select { max-width: 420px; }
+  .video-time-row { margin-top: 10px; }
+  .video-time-row input[type=time] { width: auto; min-width: 128px; }
   .settings-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #3f4147; }
   .settings-line:last-child { border-bottom: none; }
 
@@ -1198,7 +1201,7 @@
   }
 
   function cfgForUi(gid) {
-    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, video_channel_id: null, cooldowns: {}, blocked: {}, delcmd: {} };
+    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, video_channel_id: null, video_time: null, video_post_now: 0, cooldowns: {}, blocked: {}, delcmd: {} };
     var raw = settings[gid];
     if (!raw || typeof raw !== 'object') return cfg;
     var rawChannels = raw.channels;
@@ -1223,6 +1226,8 @@
     }
     cfg.log_channel_id = raw.log_channel_id != null ? String(raw.log_channel_id) : null;
     cfg.video_channel_id = raw.video_channel_id != null ? String(raw.video_channel_id) : null;
+    cfg.video_time = raw.video_time ? String(raw.video_time) : null;
+    cfg.video_post_now = Number(raw.video_post_now) || 0;
     cfg.cooldowns = cooldownsFromStored(raw);
     cfg.blocked = {};
     var rawBlocks = raw.blocked_commands;
@@ -1254,7 +1259,7 @@
   }
 
   function cfgToStored(cfg) {
-    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, video_channel_id: cfg.video_channel_id || null, cooldowns: {}, blocked_commands: {}, delete_commands: {} };
+    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, video_channel_id: cfg.video_channel_id || null, video_time: cfg.video_time || null, video_post_now: cfg.video_post_now || 0, cooldowns: {}, blocked_commands: {}, delete_commands: {} };
     Object.keys(cfg.channels).forEach(function (cid) {
       out.channels[String(cid)] = copyRules(cfg.channels[cid]);
     });
@@ -1815,8 +1820,13 @@
       '</section>' +
       '<section class="card">' +
         '<div class="card-head"><h2>📹 Видео дня</h2></div>' +
-        '<p class="card-sub">Раз в 24 часа бот присылает сюда случайное смешное видео с главной YouTube: превью, под ним название, ещё ниже ссылка. Не выбрано — бот сам найдёт канал «видео дня» в категории «Каналы бота».</p>' +
+        '<p class="card-sub">Каждый день в выбранное время (по МСК) бот присылает сюда случайное видео с YouTube: превью, под ним название, ещё ниже ссылка. Если время не выбрано — постит в 12:00 по МСК. Кнопка «Выложить сейчас» присылает случайное видео сразу. Не выбран канал — бот сам найдёт канал «видео дня» в категории «Каналы бота».</p>' +
         '<div class="log-pick"><select id="videoChannel">' + videoOptions + '</select></div>' +
+        '<div class="log-pick video-time-row">' +
+          '<label for="videoTime" class="muted">Время по МСК:</label>' +
+          '<input type="time" id="videoTime" value="' + esc(draft.video_time || '') + '">' +
+          '<button type="button" class="btn primary small" data-act="video-now">⚡ Выложить сейчас</button>' +
+        '</div>' +
       '</section>' +
       '<section class="card">' +
         '<div class="card-head"><h2>⚙️ О сервере</h2></div>' +
@@ -2083,6 +2093,14 @@
       balanceNotice = '';
       playSound('click');
       renderGuildPanel();
+    } else if (act === 'video-now') {
+      if (!draft) return;
+      draft.video_post_now = Date.now();
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      playSound('click');
+      saveNow();
     } else if (act === 'bal-save') {
       saveBalancesNow();
     } else if (act === 'bal-reload') {
@@ -2137,6 +2155,13 @@
       updateSaveUi();
     } else if (t.matches('#videoChannel')) {
       draft.video_channel_id = t.value ? String(t.value) : null;
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      playSound('click');
+      updateSaveUi();
+    } else if (t.matches('#videoTime')) {
+      draft.video_time = t.value ? String(t.value).slice(0, 5) : null;
       dirty = true;
       errorText = '';
       saveNoticeType = '';
