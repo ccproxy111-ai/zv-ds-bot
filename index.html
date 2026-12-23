@@ -718,6 +718,8 @@
     { id: 'iq', icon: '🧠', title: 'IQ', sub: 'случайный IQ от 0 до 300', members: ['iq'] },
     { id: 'burp', icon: '💨', title: 'Рыгание', sub: 'рыгают и собирают прогресс', members: ['рыгнуть', 'рыг', 'рыгать', 'топрыгачей', 'топрыгунов', 'топрыгал', 'топрыг'] },
     { id: 'fart', icon: '💨', title: 'Пуки', sub: 'пукают и собирают прогресс', members: ['пук', 'пукнуть', 'пукать', 'пуки', 'пердануть', 'пёрнуть', 'пернуть', 'топпердунов', 'топпукальщиков', 'топпуканов', 'топпуков', 'топпердуняр', 'топпердунщиков'] },
+    { id: 'trash', icon: '🗑️', title: 'Мусор', sub: 'собирают мусор и продают его на обезьянок', members: ['собрать', 'мусор'] },
+    { id: 'shop', icon: '🛒', title: 'Магазин', sub: 'ловуны, бусты и покупки', members: ['магазин', 'шоп', 'магаз', 'ловун', 'бусты'] },
     { id: 'adult', icon: '🔞', title: '18+', sub: 'ссылка на порно', members: ['порно', 'порнуха'] },
     { id: 'help', icon: '📖', title: 'Справка', sub: 'список всех команд', members: ['команды'] }
   ];
@@ -744,6 +746,7 @@
   var selectedGuildId = null;
   var selectedScope = 'default';
   var blockChannel = null;
+  var delChannel = null;
   var draft = null;
   var activeTab = 'automod';
   var soundOn = true;
@@ -1195,7 +1198,7 @@
   }
 
   function cfgForUi(gid) {
-    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, cooldowns: {}, blocked: {} };
+    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, cooldowns: {}, blocked: {}, delcmd: {} };
     var raw = settings[gid];
     if (!raw || typeof raw !== 'object') return cfg;
     var rawChannels = raw.channels;
@@ -1235,11 +1238,22 @@
         if (Object.keys(map).length) cfg.blocked[String(cid)] = map;
       });
     }
+    cfg.delcmd = {};
+    var rawDel = raw.delete_commands;
+    if (rawDel && typeof rawDel === 'object' && !Array.isArray(rawDel)) {
+      Object.keys(rawDel).forEach(function (cid) {
+        if (rawDel[cid]) cfg.delcmd[String(cid)] = true;
+      });
+    } else if (Array.isArray(rawDel)) {
+      rawDel.forEach(function (cid) {
+        if (cid != null) cfg.delcmd[String(cid)] = true;
+      });
+    }
     return cfg;
   }
 
   function cfgToStored(cfg) {
-    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, cooldowns: {}, blocked_commands: {} };
+    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, cooldowns: {}, blocked_commands: {}, delete_commands: {} };
     Object.keys(cfg.channels).forEach(function (cid) {
       out.channels[String(cid)] = copyRules(cfg.channels[cid]);
     });
@@ -1252,6 +1266,9 @@
       var arr = Object.keys(map).filter(function (k) { return !!map[k]; }).map(function (k) { return String(k).toLowerCase(); }).sort();
       if (arr.length) out.blocked_commands[String(cid)] = arr;
     });
+    Object.keys(cfg.delcmd || {}).forEach(function (cid) {
+      if (cfg.delcmd[cid]) out.delete_commands[String(cid)] = true;
+    });
     return out;
   }
 
@@ -1259,6 +1276,7 @@
     draft = selectedGuildId ? cfgForUi(selectedGuildId) : null;
     selectedScope = 'default';
     blockChannel = null;
+    delChannel = null;
   }
 
   function scopeRules() {
@@ -1509,6 +1527,28 @@
         '<div class="scope-list">' + blockScopeHtml + '</div>' +
         (blockChannel ? '<p class="block-note" style="margin-top:10px">Канал: <b>#' + esc(channelNames[blockChannel] || blockChannel) + '</b> · запрещено команд: <b>' + blockedCount(blockChannel) + '</b></p>' + blockGroupsHtml : '') +
       '</section>';
+    if (!delChannel || !(String(delChannel) in channelNames)) {
+      delChannel = channels.length ? String(channels[0].id) : null;
+    }
+    function delEnabled(cid) {
+      return !!(draft && draft.delcmd && draft.delcmd[String(cid)]);
+    }
+    var delScopeHtml = channels.length ? channels.map(function (c) {
+      var cid = String(c.id);
+      var on = delEnabled(cid);
+      return '<button type="button" class="sc-item' + (delChannel === cid ? ' active' : '') + '" data-del-scope="' + esc(cid) + '">' +
+        '<span class="ico">#</span><span class="sc-name">' + esc(c.name) + '</span><span class="sc-sub">' + (on ? '🧹 вкл' : 'выкл') + '</span></button>';
+    }).join('') : '<div class="empty">На сервере пока нет текстовых каналов.</div>';
+    var delCard = '<section class="card">' +
+        '<div class="card-head"><h2>🧹 Автоудаление команд в каналах</h2></div>' +
+        '<p class="card-sub">Выбери канал и включи переключатель — бот будет <b>удалять любые сообщения, начинающиеся на <code>!</code> или <code>/</code></b>, и молча не отвечать на них (включая слэш-команды). Для веток действует настройка родительского канала.</p>' +
+        '<div class="scope-list">' + delScopeHtml + '</div>' +
+        (delChannel ? '<label class="block-row block-toggle' + (delEnabled(delChannel) ? ' blocked' : '') + '" style="margin-top:10px">' +
+            '<span class="ico">🧹</span>' +
+            '<span class="cmd-desc">Удалять все команды (! и /) в канале <b>#' + esc(channelNames[delChannel] || delChannel) + '</b></span>' +
+            '<input type="checkbox" class="switch" data-delcmd' + (delEnabled(delChannel) ? ' checked' : '') + ' aria-label="Удалять все команды в канале">' +
+          '</label>' : '') +
+      '</section>';
     var html = groups.map(function (g) {
       var rows = g.items.map(function (c) {
         var chips = [];
@@ -1527,6 +1567,7 @@
     }).join('');
     return '<div class="tab-panel">' +
       blockCard +
+      delCard +
       '<section class="card">' +
         '<div class="card-head"><h2>⌨️ Команды бота</h2></div>' +
         '<p class="card-sub">Команды сгруппированы по категориям: всё, что делает одно и то же, лежит рядом. Новые команды бот сам присылает в <code>state.json</code> и они появляются здесь (в категории «Остальные команды», пока для них не задана категория).</p>' +
@@ -1944,8 +1985,15 @@
   });
 
   els.panel.addEventListener('click', function (e) {
-    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope], [data-block-scope]') : null;
+    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope], [data-block-scope], [data-del-scope]') : null;
     if (!btn || locked) return;
+    if (btn.dataset.delScope != null) {
+      if (btn.dataset.delScope === delChannel) return;
+      delChannel = btn.dataset.delScope;
+      playSound('click');
+      renderGuildPanel();
+      return;
+    }
     if (btn.dataset.blockScope != null) {
       if (btn.dataset.blockScope === blockChannel) return;
       blockChannel = btn.dataset.blockScope;
@@ -2056,6 +2104,16 @@
       if (t.checked) draft.blocked[blockChannel][bcmd] = true;
       else delete draft.blocked[blockChannel][bcmd];
       if (Object.keys(draft.blocked[blockChannel]).length === 0) delete draft.blocked[blockChannel];
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      playSound('toggle');
+      renderGuildPanel();
+    } else if (t.matches('input[data-delcmd]')) {
+      if (!delChannel) return;
+      if (!draft.delcmd) draft.delcmd = {};
+      if (t.checked) draft.delcmd[delChannel] = true;
+      else delete draft.delcmd[delChannel];
       dirty = true;
       errorText = '';
       saveNoticeType = '';
