@@ -142,6 +142,22 @@ def normalize_blocked_commands(raw: Any) -> dict[str, list[str]]:
     return out
 
 
+def normalize_delete_commands(raw: Any) -> dict[str, bool]:
+    """Каналы, где любые сообщения на «!» и «/» удаляются без ответа: {channel_id: true}."""
+    out: dict[str, bool] = {}
+    if isinstance(raw, dict):
+        for cid_raw, flag in raw.items():
+            cid = _to_int(cid_raw)
+            if cid is not None and flag:
+                out[str(cid)] = True
+    elif isinstance(raw, list):
+        for item in raw:
+            cid = _to_int(item)
+            if cid is not None:
+                out[str(cid)] = True
+    return out
+
+
 def cooldown_get(cfg: dict[str, Any], command_name: str) -> float:
     cooldowns = cfg.get("cooldowns") if isinstance(cfg, dict) else None
     if not isinstance(cooldowns, dict):
@@ -241,6 +257,7 @@ def normalize_guild(raw: Any) -> dict[str, Any]:
         "log_channel_id": _to_int(src.get("log_channel_id")),
         "cooldowns": normalize_cooldowns(src.get("cooldowns")),
         "blocked_commands": normalize_blocked_commands(src.get("blocked_commands")),
+        "delete_commands": normalize_delete_commands(src.get("delete_commands")),
     }
 
 
@@ -281,6 +298,40 @@ def guild_config(guild_id: int) -> dict[str, Any]:
             save_local_config()
     return cfg
 
+
+MAX_BOOST_STARS = 5
+
+TRASH_MIN_GRAMS = 100
+TRASH_MAX_GRAMS = 5000
+TRASH_SELL_GRAMS = 100
+TRASH_SELL_MONKEYS = 10
+
+LOVUN_ITEMS: tuple[dict[str, Any], ...] = (
+    {"id": "petukh", "name": "Петух", "emoji": "🐓", "image": "lovun_petukh", "price": 5000, "rate": 1,
+     "desc": "Боевой петух-ловун: кукарекает, клюёт и тащит добычу."},
+    {"id": "sobaka", "name": "Собака", "emoji": "🐕", "image": "lovun_sobaka", "price": 15000, "rate": 3,
+     "desc": "Верный пёс-ловун: нюхом чует обезьянок и приносит их в зубах."},
+    {"id": "orel", "name": "Орёл", "emoji": "🦅", "image": "lovun_orel", "price": 100000, "rate": 10,
+     "desc": "Зоркий орёл-ловун: с высоты замечает добычу и сбрасывает её тебе."},
+    {"id": "drakon", "name": "Дракон", "emoji": "🐉", "image": "lovun_drakon", "price": 1000000, "rate": 100,
+     "desc": "Легендарный дракон-ловун: сжигает преграды и приносит горы обезьянок."},
+)
+LOVUN_IDS: tuple[str, ...] = tuple(item["id"] for item in LOVUN_ITEMS)
+LOVUN_BY_ID: dict[str, dict[str, Any]] = {item["id"]: item for item in LOVUN_ITEMS}
+
+BOOST_ITEMS: tuple[dict[str, Any], ...] = (
+    {"id": "casino", "name": "Ёбаный рот, этого казино", "emoji": "🎰", "image": "boost_casino",
+     "price": 100000, "bonus": 0.10, "step": 0.05, "upgrade_base": 150000, "upgrade_step": 150000,
+     "desc": "Повышает шанс выигрыша в казино."},
+    {"id": "thief", "name": "Прирождённый вор", "emoji": "🥷", "image": "boost_thief",
+     "price": 500000, "bonus": 0.10, "step": 0.05, "upgrade_base": 100000, "upgrade_step": 100000,
+     "desc": "Повышает шанс удачной кражи и ограбления банка."},
+    {"id": "sniper", "name": "Меткий стрелок", "emoji": "🎯", "image": "boost_sniper",
+     "price": 150000, "bonus": 0.10, "step": 0.02, "upgrade_base": 50000, "upgrade_step": 50000,
+     "desc": "Повышает шанс попадания на выстреле в дуэли."},
+)
+BOOST_IDS: tuple[str, ...] = tuple(item["id"] for item in BOOST_ITEMS)
+BOOST_BY_ID: dict[str, dict[str, Any]] = {item["id"]: item for item in BOOST_ITEMS}
 
 BALANCES: dict[str, dict[str, int]] = {}
 BALANCES_SHA: str | None = None
@@ -500,36 +551,80 @@ async def balances_save_loop() -> None:
         log.exception("Ошибка сохранения балансов")
 
 
-PROGRESS: dict[str, dict[str, dict[str, int]]] = {}
+PROGRESS: dict[str, dict[str, dict[str, Any]]] = {}
 PROGRESS_SHA: str | None = None
 PROGRESS_DIRTY = False
 PROGRESS_VERSION = 0
 PROGRESS_LOADED = not REMOTE
 
+PROGRESS_INT_KEYS: tuple[str, ...] = ("work_quota", "poop", "bank", "jerk", "pee", "burp", "fart", "trash")
 
-def normalize_progress(raw: Any) -> dict[str, dict[str, dict[str, int]]]:
-    out: dict[str, dict[str, dict[str, int]]] = {}
+
+def _empty_progress_entry() -> dict[str, Any]:
+    return {
+        "work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0, "trash": 0,
+        "catchers": [], "boosts": {}, "catcher_pending": 0.0, "catcher_last": 0.0, "catcher_total": 0,
+    }
+
+
+def _progress_entry_empty(entry: dict[str, Any]) -> bool:
+    if any(int(entry.get(key, 0) or 0) > 0 for key in PROGRESS_INT_KEYS):
+        return False
+    if entry.get("catchers") or entry.get("boosts"):
+        return False
+    if int(entry.get("catcher_total", 0) or 0) > 0:
+        return False
+    if float(entry.get("catcher_pending", 0.0) or 0.0) > 0:
+        return False
+    return True
+
+
+def normalize_progress(raw: Any) -> dict[str, dict[str, dict[str, Any]]]:
+    out: dict[str, dict[str, dict[str, Any]]] = {}
     if not isinstance(raw, dict):
         return out
     for gid, users in raw.items():
         if not isinstance(users, dict):
             continue
-        clean: dict[str, dict[str, int]] = {}
+        clean: dict[str, dict[str, Any]] = {}
         for uid, entry in users.items():
             if not isinstance(entry, dict):
                 continue
-            quota = max(0, _to_int(entry.get("work_quota")) or 0)
-            poop = max(0, _to_int(entry.get("poop")) or 0)
-            bank = max(0, _to_int(entry.get("bank")) or 0)
-            jerk = max(0, _to_int(entry.get("jerk")) or 0)
-            pee = max(0, _to_int(entry.get("pee")) or 0)
-            burp = max(0, _to_int(entry.get("burp")) or 0)
-            fart = max(0, _to_int(entry.get("fart")) or 0)
-            if quota > 0 or poop > 0 or bank > 0 or jerk > 0 or pee > 0 or burp > 0 or fart > 0:
-                clean[str(uid)] = {
-                    "work_quota": quota, "poop": poop, "bank": bank, "jerk": jerk, "pee": pee,
-                    "burp": burp, "fart": fart,
-                }
+            item: dict[str, Any] = {key: max(0, _to_int(entry.get(key)) or 0) for key in PROGRESS_INT_KEYS}
+            catchers_raw = entry.get("catchers")
+            catchers: list[str] = []
+            if isinstance(catchers_raw, list):
+                for cid in catchers_raw:
+                    if isinstance(cid, str) and cid in LOVUN_BY_ID and cid not in catchers:
+                        catchers.append(cid)
+            boosts_raw = entry.get("boosts")
+            boosts: dict[str, int] = {}
+            if isinstance(boosts_raw, dict):
+                for bid, lvl in boosts_raw.items():
+                    if bid in BOOST_BY_ID:
+                        level = max(0, min(MAX_BOOST_STARS, _to_int(lvl) or 0))
+                        if level > 0:
+                            boosts[bid] = level
+            try:
+                pending = float(entry.get("catcher_pending") or 0.0)
+            except (TypeError, ValueError):
+                pending = 0.0
+            if not math.isfinite(pending) or pending < 0:
+                pending = 0.0
+            try:
+                last = float(entry.get("catcher_last") or 0.0)
+            except (TypeError, ValueError):
+                last = 0.0
+            if not math.isfinite(last) or last < 0:
+                last = 0.0
+            total = max(0, _to_int(entry.get("catcher_total")) or 0)
+            item["catchers"] = catchers
+            item["boosts"] = boosts
+            item["catcher_pending"] = round(pending, 6)
+            item["catcher_last"] = last
+            item["catcher_total"] = total
+            if not _progress_entry_empty(item):
+                clean[str(uid)] = item
         if clean:
             out[str(gid)] = clean
     return out
@@ -565,20 +660,53 @@ if not REMOTE:
     load_local_progress()
 
 
-def progress_get(guild_id: int, user_id: int) -> dict[str, int]:
+def _progress_ensure(guild_id: int, user_id: int) -> dict[str, Any]:
+    gid, uid = str(guild_id), str(user_id)
+    users = PROGRESS.setdefault(gid, {})
+    entry = users.get(uid)
+    if not isinstance(entry, dict):
+        entry = _empty_progress_entry()
+        users[uid] = entry
+    for key in PROGRESS_INT_KEYS:
+        entry.setdefault(key, 0)
+    entry.setdefault("catchers", [])
+    entry.setdefault("boosts", {})
+    entry.setdefault("catcher_pending", 0.0)
+    entry.setdefault("catcher_last", 0.0)
+    entry.setdefault("catcher_total", 0)
+    return entry
+
+
+def mark_progress_dirty() -> None:
+    global PROGRESS_DIRTY, PROGRESS_VERSION
+    PROGRESS_DIRTY = True
+    PROGRESS_VERSION += 1
+    if not REMOTE:
+        save_local_progress()
+        PROGRESS_DIRTY = False
+
+
+def progress_get(guild_id: int, user_id: int) -> dict[str, Any]:
     entry = PROGRESS.get(str(guild_id), {}).get(str(user_id))
     if isinstance(entry, dict):
+        for key in PROGRESS_INT_KEYS:
+            entry.setdefault(key, 0)
+        entry.setdefault("catchers", [])
+        entry.setdefault("boosts", {})
+        entry.setdefault("catcher_pending", 0.0)
+        entry.setdefault("catcher_last", 0.0)
+        entry.setdefault("catcher_total", 0)
         return entry
-    return {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0}
+    return _empty_progress_entry()
 
 
 def progress_set(guild_id: int, user_id: int, key: str, value: int) -> None:
     global PROGRESS_DIRTY, PROGRESS_VERSION
     gid, uid = str(guild_id), str(user_id)
-    users = PROGRESS.setdefault(gid, {})
-    entry = users.setdefault(uid, {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0})
+    entry = _progress_ensure(guild_id, user_id)
     entry[key] = max(0, int(value))
-    if all(int(entry.get(k, 0)) == 0 for k in ("work_quota", "poop", "bank", "jerk", "pee", "burp", "fart")):
+    users = PROGRESS[gid]
+    if _progress_entry_empty(entry):
         users.pop(uid, None)
         if not users:
             PROGRESS.pop(gid, None)
@@ -750,6 +878,15 @@ def blocked_commands_for_channel(cfg: dict[str, Any], channel: Any) -> set[str]:
     blocks = cfg.get("blocked_commands") or {}
     names = blocks.get(str(cid)) if cid is not None else None
     return set(names) if isinstance(names, list) else set()
+
+
+def delete_commands_for_channel(cfg: dict[str, Any], channel: Any) -> bool:
+    """True, если в канале/ветке любые сообщения на «!» и «/» удаляются без ответа."""
+    cid = channel.parent_id if isinstance(channel, discord.Thread) else getattr(channel, "id", None)
+    if cid is None:
+        return False
+    flags = cfg.get("delete_commands") or {}
+    return bool(flags.get(str(cid)))
 
 
 class GitHubStore:
@@ -1171,6 +1308,10 @@ async def on_message(message: discord.Message) -> None:
     content = message.content or ""
     parsed = parse_command_token(content)
     guild_cfg = guild_config(message.guild.id)
+    # Автоудаление команд в канале: любые сообщения на «!» и «/» удаляем, не отвечаем
+    if content[:1] in UNKNOWN_COMMAND_PREFIXES and delete_commands_for_channel(guild_cfg, message.channel):
+        await delete_blocked_command_message(message)
+        return
     # Заблокированная в этом канале команда: удаляем сообщение и не отвечаем
     if parsed is not None and parsed[1].casefold() in blocked_commands_for_channel(guild_cfg, message.channel):
         await delete_blocked_command_message(message)
@@ -1623,13 +1764,18 @@ async def check_blocked_interaction(interaction: discord.Interaction) -> bool:
     if not name:
         return True
     try:
-        blocked = blocked_commands_for_channel(guild_config(guild.id), channel)
+        cfg = guild_config(guild.id)
+        blocked = blocked_commands_for_channel(cfg, channel)
+        delete_all = delete_commands_for_channel(cfg, channel)
     except Exception:
         return True
-    if name.casefold() in blocked:
+    if delete_all or name.casefold() in blocked:
         log.info(
-            "Команда /%s заблокирована в канале %s (сервер %s) — не отвечаю",
-            name, getattr(channel, "id", "?"), guild.id,
+            "Команда /%s %s в канале %s (сервер %s) — не отвечаю",
+            name,
+            "удаляется (автоудаление команд)" if delete_all else "заблокирована",
+            getattr(channel, "id", "?"),
+            guild.id,
         )
         return False
     return True
@@ -2245,34 +2391,76 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("топрыгачей", "топрыгунов, топрыгал, топрыг", "💨", "топ-5 по рыганию"),
     ("пук", "пукнуть, пукать, пуки, пердануть, пёрнуть, пернуть", "💨", "пукнуть и добавить в прогресс"),
     ("топпердунов", "топпукальщиков, топпуканов, топпуков, топпердуняр, топпердунщиков", "💨", "топ-5 по пукам"),
+    ("собрать", "", "🗑️", "собрать мусор (выбор: мусор)"),
+    ("мусор", "", "🗑️", "показать мусор и продать его"),
+    ("магазин", "шоп, магаз", "🛒", "магазин: ловуны и бусты"),
+    ("ловун", "", "🐾", "ловуны: доход и собрать обезьянок"),
+    ("бусты", "", "⭐", "твои активные бусты и их статы"),
     ("команды", "", "📖", "список команд"),
 )
 
 
-HELP_PAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("🎮 Развлечения", ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "iq", "67", "порно")),
-    ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "дуэль", "ограбление", "перевести", "банк")),
-    ("🎰 Казино, 💩 какашки и прочее", (
-        "казино", "какать", "топкакунов", "дрочить", "топдрочунов", "поссать", "топсыкунов",
-        "рыгнуть", "топрыгачей", "пук", "топпердунов", "команды",
-    )),
+# Категории справки: (название, подзаголовок, команды). Одна категория — одна страница.
+HELP_PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("👋 Знакомства и развлечения",
+     "Поздороваться, испытать удачу и проверить IQ.",
+     ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "iq")),
+    ("🐵 Валюта — обезьянки",
+     "Баланс, заработок, переводы и банк.",
+     ("баланс", "кредит", "работа", "балтоп", "перевести", "банк")),
+    ("🥷 Криминал, дуэль и казино",
+     "Кража, ограбление банка, дуэль и казино. Осторожнее с полицией!",
+     ("кража", "ограбление", "дуэль", "казино")),
+    ("🗑️ Мусор",
+     "Собирай мусор и сдавай его на обезьянок: 100 г = 10 обезьянок.",
+     ("собрать", "мусор")),
+    ("🛒 Магазин, ловуны и бусты",
+     "Ловуны приносят обезьянок каждый час, бусты усиливают тебя.",
+     ("магазин", "ловун", "бусты")),
+    ("💩 Какашки и 💦 дрочка",
+     "Большие дела и громкие результаты.",
+     ("какать", "топкакунов", "дрочить", "топдрочунов")),
+    ("💛 Моча и 💨 рыги с пуками",
+     "Жёлтый прогресс и самые громкие приколы.",
+     ("поссать", "топсыкунов", "рыгнуть", "топрыгачей", "пук", "топпердунов")),
+    ("🔞 18+ и прочее",
+     "Взрослое, грубое и сама справка.",
+     ("67", "порно", "команды")),
 )
 
 
-def _help_row_line(row: tuple[str, str, str, str]) -> str:
+def _help_command_block(row: tuple[str, str, str, str]) -> str:
+    """Команда отдельным блоком кода — в Discord его можно скопировать нажатием."""
     name, aliases, emoji, description = row
-    alias_text = f" ({aliases})" if aliases else ""
-    return f"{emoji} **!{name}**{alias_text} — {description}"
+    desc = description[:1].upper() + description[1:] if description else ""
+    alias_list = [a.strip() for a in str(aliases or "").split(",") if a.strip()]
+    extra = []
+    if alias_list:
+        extra.append("алиасы: " + ", ".join(f"`!{a}`" for a in alias_list))
+    extra.append(f"слэш: `/{name}`")
+    return "\n".join((
+        f"### {emoji} {desc}",
+        f"```!{name}```",
+        "-# " + " · ".join(extra),
+    ))
 
 
-def help_pages() -> list[tuple[str, list[tuple[str, str, str, str]]]]:
+def help_command_line(row: tuple[str, str, str, str]) -> str:
+    """Строка для копирования: «!команда (алиасы) — описание»."""
+    name, aliases, emoji, description = row
+    alias_list = [a.strip() for a in str(aliases or "").split(",") if a.strip()]
+    alias_text = f" ({', '.join('!' + a for a in alias_list)})" if alias_list else ""
+    return f"!{name}{alias_text} — {description}"
+
+
+def help_pages() -> list[tuple[str, str, list[tuple[str, str, str, str]]]]:
     global _HELP_PAGES_CACHE
     if _HELP_PAGES_CACHE is not None:
         return _HELP_PAGES_CACHE
     rows_by_name = {row[0]: row for row in HELP_COMMANDS}
     used: set[str] = set()
-    pages: list[tuple[str, list[tuple[str, str, str, str]]]] = []
-    for title, names in HELP_PAGES:
+    pages: list[tuple[str, str, list[tuple[str, str, str, str]]]] = []
+    for title, subtitle, names in HELP_PAGES:
         rows = []
         for n in names:
             row = rows_by_name.get(n)
@@ -2280,14 +2468,14 @@ def help_pages() -> list[tuple[str, list[tuple[str, str, str, str]]]]:
                 rows.append(row)
                 used.add(n)
         if rows:
-            pages.append((title, rows))
+            pages.append((title, subtitle, rows))
     rest = [row for row in HELP_COMMANDS if row[0] not in used]
     if rest:
         if pages:
-            title, rows = pages[-1]
-            pages[-1] = (title, rows + rest)
+            title, subtitle, rows = pages[-1]
+            pages[-1] = (title, subtitle, rows + rest)
         else:
-            pages.append(("📖 Команды", rest))
+            pages.append(("📖 Команды", "Все команды бота.", rest))
     _HELP_PAGES_CACHE = pages
     return pages
 
@@ -2295,7 +2483,7 @@ def help_pages() -> list[tuple[str, list[tuple[str, str, str, str]]]]:
 def build_help_text() -> str:
     lines = ['Команды также работают через "/"', ""]
     for row in HELP_COMMANDS:
-        lines.append(_help_row_line(row))
+        lines.append(help_command_line(row))
     return "\n".join(lines)
 
 
@@ -2303,34 +2491,56 @@ def build_help_embed(page: int = 0) -> discord.Embed:
     pages = help_pages()
     total = len(pages)
     index = max(0, min(total - 1, int(page)))
-    title, rows = pages[index]
-    lines = ['Команды также работают через "/"', "", f"**{title}**", ""]
-    for row in rows:
-        lines.append(_help_row_line(row))
+    title, subtitle, rows = pages[index]
+    blocks = [_help_command_block(row) for row in rows]
+    description = f"## {title}\n{subtitle}\n\n" + "\n\n".join(blocks)
     embed = discord.Embed(
         title="📖 Команды бота",
-        description="\n".join(lines),
+        description=description,
         color=discord.Color.blurple(),
     )
-    embed.set_footer(text=f"Страница {index + 1} из {total} · листай кнопками")
+    embed.set_footer(
+        text=(
+            f"Страница {index + 1} из {total} · нажми на блок кода — команда скопируется · "
+            "все команды работают и через /"
+        )
+    )
     attach_image(embed, "komandy")
     return embed
 
 
 class HelpPagesView(discord.ui.View):
     def __init__(self, author_id: int | None = None, page: int = 0) -> None:
-        super().__init__(timeout=600)
+        super().__init__(timeout=900)
         self.author_id = author_id
         self.page = page
-        self.prev_button = discord.ui.Button(label="⬅ Назад", style=discord.ButtonStyle.secondary)
-        self.page_button = discord.ui.Button(label="", style=discord.ButtonStyle.primary, disabled=True)
-        self.next_button = discord.ui.Button(label="Вперёд ➡", style=discord.ButtonStyle.secondary)
+        self.prev_button = discord.ui.Button(label="⬅ Назад", style=discord.ButtonStyle.secondary, row=0)
+        self.page_button = discord.ui.Button(label="", style=discord.ButtonStyle.primary, disabled=True, row=0)
+        self.next_button = discord.ui.Button(label="Вперёд ➡", style=discord.ButtonStyle.secondary, row=0)
         self.prev_button.callback = self.on_prev
         self.next_button.callback = self.on_next
-        self.add_item(self.prev_button)
-        self.add_item(self.page_button)
-        self.add_item(self.next_button)
+        self.copy_button = discord.ui.Button(
+            label="📋 Скопировать команды страницы",
+            style=discord.ButtonStyle.success,
+            row=2,
+        )
+        self.copy_button.callback = self.on_copy
+        self.category_select = discord.ui.Select(
+            placeholder="🗂 Перейти к категории…",
+            row=1,
+            options=self._select_options(),
+        )
+        self.category_select.callback = self.on_select
+        for item in (self.prev_button, self.page_button, self.next_button, self.category_select, self.copy_button):
+            self.add_item(item)
         self.sync()
+
+    def _select_options(self) -> list[discord.SelectOption]:
+        pages = help_pages()
+        return [
+            discord.SelectOption(label=title[:100], value=str(i), default=(i == self.page))
+            for i, (title, _subtitle, _rows) in enumerate(pages)
+        ]
 
     def sync(self) -> None:
         total = len(help_pages())
@@ -2338,6 +2548,8 @@ class HelpPagesView(discord.ui.View):
         self.prev_button.disabled = self.page <= 0
         self.next_button.disabled = self.page >= total - 1
         self.page_button.label = f"Страница {self.page + 1} / {total}"
+        for option in self.category_select.options:
+            option.default = option.value == str(self.page)
 
     async def _check_author(self, interaction: discord.Interaction) -> bool:
         if self.author_id is not None and interaction.user.id != self.author_id:
@@ -2348,19 +2560,43 @@ class HelpPagesView(discord.ui.View):
             return False
         return True
 
+    async def _show_page(self, interaction: discord.Interaction, page: int) -> None:
+        self.page = page
+        self.sync()
+        await interaction.response.edit_message(embed=build_help_embed(self.page), view=self)
+
     async def on_prev(self, interaction: discord.Interaction) -> None:
         if not await self._check_author(interaction):
             return
-        self.page -= 1
-        self.sync()
-        await interaction.response.edit_message(embed=build_help_embed(self.page), view=self)
+        await self._show_page(interaction, self.page - 1)
 
     async def on_next(self, interaction: discord.Interaction) -> None:
         if not await self._check_author(interaction):
             return
-        self.page += 1
-        self.sync()
-        await interaction.response.edit_message(embed=build_help_embed(self.page), view=self)
+        await self._show_page(interaction, self.page + 1)
+
+    async def on_select(self, interaction: discord.Interaction) -> None:
+        if not await self._check_author(interaction):
+            return
+        try:
+            page = int(self.category_select.values[0])
+        except (ValueError, IndexError):
+            return
+        await self._show_page(interaction, page)
+
+    async def on_copy(self, interaction: discord.Interaction) -> None:
+        if not await self._check_author(interaction):
+            return
+        pages = help_pages()
+        title, _subtitle, rows = pages[self.page]
+        lines = [help_command_line(row) for row in rows]
+        text = f"📋 Команды: {title}\n" + "```\n" + "\n".join(lines) + "\n```"
+        if len(text) > 1990:
+            text = text[:1980] + "…\n```"
+        try:
+            await interaction.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            pass
 
 
 async def say_help(ctx: commands.Context) -> None:
@@ -2435,7 +2671,8 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
         attach_image(embed, "police")
         await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
         return
-    win = random.random() < CASINO_WIN_CHANCE
+    casino_chance = min(0.99, CASINO_WIN_CHANCE + boost_bonus_for(ctx.guild.id, ctx.author.id, "casino"))
+    win = random.random() < casino_chance
     new_balance = balance_add(ctx.guild.id, ctx.author.id, bet if win else -bet)
     if win:
         embed = discord.Embed(
@@ -2763,7 +3000,8 @@ async def say_steal(ctx: commands.Context, target_raw: str = "") -> None:
         attach_image(embed, "krazha")
         await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
         return
-    if random.random() < STEAL_SUCCESS_CHANCE:
+    steal_chance = min(0.95, STEAL_SUCCESS_CHANCE + boost_bonus_for(ctx.guild.id, ctx.author.id, "thief"))
+    if random.random() < steal_chance:
         percent = random.randint(STEAL_MIN_PERCENT, STEAL_MAX_PERCENT)
         amount = min(victim_balance, max(1, round(victim_balance * percent / 100)))
         balance_add(ctx.guild.id, target.id, -amount)
@@ -2999,6 +3237,672 @@ async def say_bank(ctx: commands.Context, action_raw: str = "", amount_raw: str 
 @app_commands.describe(action="пополнить или снять", amount="Сумма или «всё»")
 async def bank(ctx: commands.Context, action: str = "", amount: str = "") -> None:
     await say_bank(ctx, action, amount)
+
+
+# ===================== МУСОР =====================
+
+TRASH_COLOR = discord.Color.from_rgb(120, 160, 90)
+
+
+def format_trash(grams: int) -> str:
+    return format_mass(grams)
+
+
+def trash_value(grams: int) -> int:
+    """Сколько обезьянок дадут за мусор: 100 г = 10 обезьянок, то есть 1 обезьянка за 10 г."""
+    return max(0, int(grams)) * TRASH_SELL_MONKEYS // TRASH_SELL_GRAMS
+
+
+def parse_trash_grams(raw: str) -> int | None:
+    text = str(raw or "").strip().casefold().replace(" ", "").replace("_", "")
+    if not text:
+        return None
+    for suffix in ("граммов", "грамма", "грамм", "грам", "гр", "g", "г"):
+        if text.endswith(suffix) and len(text) > len(suffix):
+            text = text[: -len(suffix)]
+            break
+    return _to_int(text)
+
+
+def build_trash_collect_embed(amount: int, total: int) -> discord.Embed:
+    embed = image_embed("trash", color=TRASH_COLOR)
+    embed.title = "🗑️ Мусор собран!"
+    embed.description = (
+        f"Ты нарыл **{format_trash(amount)}** мусора! 🧹\n"
+        f"🗑️ Всего у тебя: **{format_trash(total)}**\n\n"
+        f"♻️ Продать: `!мусор продать` — 100 г = 10 обезьянок"
+    )
+    return embed
+
+
+def build_trash_view_embed(grams: int) -> discord.Embed:
+    embed = image_embed("trash", color=TRASH_COLOR)
+    embed.title = "🗑️ Твой мусор"
+    embed.description = (
+        f"У тебя **{format_trash(grams)}** мусора.\n"
+        f"💰 Можно выручить: **{format_monkeys(trash_value(grams))}**\n\n"
+        f"♻️ Продать всё: `!мусор продать`\n"
+        f"♻️ Продать часть: `!мусор продать 500` (100 г = 10 обезьянок)"
+    )
+    return embed
+
+
+def collect_trash(guild_id: int, user_id: int) -> tuple[int, int]:
+    amount = random.randint(TRASH_MIN_GRAMS, TRASH_MAX_GRAMS)
+    total = progress_add(guild_id, user_id, "trash", amount)
+    return amount, total
+
+
+class CollectChoiceView(discord.ui.View):
+    def __init__(self, author_id: int) -> None:
+        super().__init__(timeout=180)
+        self.author_id = author_id
+        uid = f"{int(time.time() * 1000) % 10_000_000}{random.randint(1000, 9999)}"
+        self.trash_button = discord.ui.Button(
+            label="🗑️ Мусор",
+            style=discord.ButtonStyle.success,
+            custom_id=f"collect:{uid}:trash",
+        )
+        self.trash_button.callback = self.on_trash
+        self.add_item(self.trash_button)
+
+    async def on_trash(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.author_id:
+            try:
+                await interaction.response.send_message(
+                    "Это меню открыл другой участник — напиши `!собрать` сам 🙂", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        guild = getattr(interaction, "guild", None)
+        if guild is None:
+            try:
+                await interaction.response.send_message("Эта команда работает только на сервере.", ephemeral=True)
+            except discord.HTTPException:
+                pass
+            return
+        amount, total = collect_trash(guild.id, interaction.user.id)
+        self.stop()
+        await interaction.response.edit_message(embed=build_trash_collect_embed(amount, total), view=None)
+
+
+async def say_collect(ctx: commands.Context, what_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    what = str(what_raw or "").strip().casefold()
+    if not what:
+        embed = image_embed("trash", color=TRASH_COLOR)
+        embed.title = "🗑️ Что будем собирать?"
+        embed.description = (
+            "Пока в списке только **мусор**.\n"
+            "Нажми кнопку ниже или напиши `!собрать мусор`."
+        )
+        await ctx.reply(
+            embed=embed,
+            view=CollectChoiceView(ctx.author.id),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    if what not in ("мусор", "мусора", "мусорок", "trash"):
+        await ctx.reply(
+            "🗑️ Пока можно собрать только **мусор**: `!собрать мусор`.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    amount, total = collect_trash(ctx.guild.id, ctx.author.id)
+    await ctx.reply(embed=build_trash_collect_embed(amount, total), allowed_mentions=discord.AllowedMentions.none())
+
+
+async def say_trash(ctx: commands.Context, action_raw: str = "", amount_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    action = str(action_raw or "").strip().casefold()
+    if not action:
+        grams = progress_get(ctx.guild.id, ctx.author.id).get("trash", 0)
+        await ctx.reply(embed=build_trash_view_embed(grams), allowed_mentions=discord.AllowedMentions.none())
+        return
+    if action in ("продать", "продажа", "сдать", "sell"):
+        await sell_trash(ctx, amount_raw)
+        return
+    await ctx.reply(
+        "🗑️ Напиши `!мусор` — показать мусор или `!мусор продать` — продать его (100 г = 10 обезьянок).",
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+async def sell_trash(ctx: commands.Context, amount_raw: str = "") -> None:
+    guild_id, user_id = ctx.guild.id, ctx.author.id
+    have = int(progress_get(guild_id, user_id).get("trash", 0) or 0)
+    if have <= 0:
+        await ctx.reply("🗑️ У тебя нет мусора — сначала собери его: `!собрать мусор`.", allowed_mentions=discord.AllowedMentions.none())
+        return
+    raw = str(amount_raw or "").strip().casefold().replace(" ", "").replace("_", "").replace("ё", "е")
+    if raw in ("", "все", "всё"):
+        grams = have
+    else:
+        grams = parse_trash_grams(raw)
+        if grams is None or grams <= 0:
+            await ctx.reply("♻️ Напиши, сколько грамм продать: `!мусор продать 500` или `!мусор продать всё`.", allowed_mentions=discord.AllowedMentions.none())
+            return
+        if grams > have:
+            await ctx.reply(f"🗑️ У тебя только **{format_trash(have)}** мусора — столько не продать.", allowed_mentions=discord.AllowedMentions.none())
+            return
+    monkeys = trash_value(grams)
+    if monkeys <= 0:
+        await ctx.reply(
+            "♻️ Слишком мало мусора: минимум **10 г** — за них дадут 1 обезьянку (100 г = 10 обезьянок).",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    progress_add(guild_id, user_id, "trash", -grams)
+    new_balance = balance_add(guild_id, user_id, monkeys)
+    left = have - grams
+    embed = image_embed("trash", color=TRASH_COLOR)
+    embed.title = "♻️ Мусор продан!"
+    embed.description = (
+        f"🗑️ Сдано мусора: **{format_trash(grams)}**\n"
+        f"💰 Получено: **+{format_monkeys(monkeys)}**\n"
+        f"🗑️ Осталось мусора: **{format_trash(left)}**\n"
+        f"🐵 Баланс: **{format_monkeys(new_balance)}**"
+    )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="собрать", description="Собрать мусор (выбор: мусор)")
+@app_commands.describe(what="Что собрать — пока только «мусор»")
+async def sobrat_cmd(ctx: commands.Context, *, what: str = "") -> None:
+    await say_collect(ctx, what)
+
+
+@bot.hybrid_command(name="мусор", description="Показать мусор или продать его")
+@app_commands.describe(action="Пусто — показать мусор, «продать» — продать", amount="Сколько грамм продать (пусто — всё)")
+async def musor_cmd(ctx: commands.Context, action: str = "", amount: str = "") -> None:
+    await say_trash(ctx, action, amount)
+
+
+# ===================== МАГАЗИН: ЛОВУНЫ И БУСТЫ =====================
+
+SHOP_CATEGORIES = ("lovuny", "boosts")
+SHOP_CAT_TITLES = {"lovuny": "🐾 Ловуны", "boosts": "⭐ Бусты"}
+
+
+def format_price(amount: int) -> str:
+    return f"{int(amount):,}".replace(",", " ") + " 🐵"
+
+
+def _pct(value: float) -> str:
+    return f"+{int(round(value * 100))}%"
+
+
+def shop_stars(level: int) -> str:
+    level = max(0, min(MAX_BOOST_STARS, int(level)))
+    return "⭐" * level + "☆" * (MAX_BOOST_STARS - level)
+
+
+def boost_bonus_value(item: dict[str, Any], level: int) -> float:
+    if level <= 0:
+        return 0.0
+    return float(item["bonus"]) + (level - 1) * float(item["step"])
+
+
+def boost_level(guild_id: int, user_id: int, boost_id: str) -> int:
+    return int((progress_get(guild_id, user_id).get("boosts") or {}).get(boost_id, 0) or 0)
+
+
+def boost_bonus_for(guild_id: int, user_id: int, boost_id: str) -> float:
+    item = BOOST_BY_ID.get(boost_id)
+    if item is None:
+        return 0.0
+    return boost_bonus_value(item, boost_level(guild_id, user_id, boost_id))
+
+
+def boost_upgrade_price(item: dict[str, Any], level: int) -> int:
+    return int(item["upgrade_base"]) + max(0, level - 1) * int(item["upgrade_step"])
+
+
+def catcher_rate(entry: dict[str, Any]) -> int:
+    owned = entry.get("catchers") or []
+    return sum(int(LOVUN_BY_ID[cid]["rate"]) for cid in owned if cid in LOVUN_BY_ID)
+
+
+def catcher_accrue(guild_id: int, user_id: int, now: float | None = None) -> dict[str, Any]:
+    entry = _progress_ensure(guild_id, user_id)
+    rate = catcher_rate(entry)
+    if rate <= 0:
+        return entry
+    current = time.time() if now is None else float(now)
+    last = float(entry.get("catcher_last") or 0.0)
+    if last <= 0:
+        entry["catcher_last"] = current
+        mark_progress_dirty()
+    elif current > last:
+        pending = float(entry.get("catcher_pending") or 0.0) + rate * (current - last) / 3600.0
+        entry["catcher_pending"] = pending
+        entry["catcher_last"] = current
+        mark_progress_dirty()
+    return entry
+
+
+def buy_lovun(guild_id: int, user_id: int, lovun_id: str) -> tuple[bool, str]:
+    item = LOVUN_BY_ID.get(lovun_id)
+    if item is None:
+        return False, "Такого ловуна нет."
+    catcher_accrue(guild_id, user_id)
+    entry = _progress_ensure(guild_id, user_id)
+    if lovun_id in (entry.get("catchers") or []):
+        return False, f"{item['emoji']} **{item['name']}** уже куплен."
+    price = int(item["price"])
+    balance = balance_get(guild_id, user_id)
+    if balance < price:
+        return False, (
+            f"🐵 Недостаточно обезьянок: нужно **{format_monkeys(price)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    balance_add(guild_id, user_id, -price)
+    entry["catchers"].append(lovun_id)
+    if not entry.get("catcher_last"):
+        entry["catcher_last"] = time.time()
+    mark_progress_dirty()
+    return True, (
+        f"✅ Куплен ловун **{item['name']}** — приносит **{format_monkeys(int(item['rate']))} в час**! "
+        f"Суммарный доход: **{format_monkeys(catcher_rate(entry))} в час**."
+    )
+
+
+def buy_or_upgrade_boost(guild_id: int, user_id: int, boost_id: str) -> tuple[bool, str]:
+    item = BOOST_BY_ID.get(boost_id)
+    if item is None:
+        return False, "Такого буста нет."
+    entry = _progress_ensure(guild_id, user_id)
+    boosts = entry.setdefault("boosts", {})
+    level = int(boosts.get(boost_id, 0) or 0)
+    if level >= MAX_BOOST_STARS:
+        return False, f"{item['emoji']} **{item['name']}** уже прокачан до максимума {shop_stars(MAX_BOOST_STARS)}."
+    if level == 0:
+        price = int(item["price"])
+        action = "Куплен"
+    else:
+        price = boost_upgrade_price(item, level)
+        action = "Улучшен"
+    balance = balance_get(guild_id, user_id)
+    if balance < price:
+        return False, (
+            f"🐵 Недостаточно обезьянок: нужно **{format_monkeys(price)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    balance_add(guild_id, user_id, -price)
+    new_level = level + 1
+    boosts[boost_id] = new_level
+    mark_progress_dirty()
+    bonus = boost_bonus_value(item, new_level)
+    return True, (
+        f"✅ {action} буст {item['emoji']} **{item['name']}** — {shop_stars(new_level)} "
+        f"({new_level}/{MAX_BOOST_STARS}), твой бонус: **{_pct(bonus)}**!"
+    )
+
+
+def build_shop_embeds(guild_id: int, user_id: int, category: str, note: str = "") -> list[discord.Embed]:
+    if category not in SHOP_CATEGORIES:
+        category = "lovuny"
+    header = discord.Embed(
+        title=f"🛒 Магазин · {SHOP_CAT_TITLES[category]}",
+        color=discord.Color.gold() if category == "lovuny" else discord.Color.blurple(),
+    )
+    if category == "lovuny":
+        intro = (
+            "🐾 **Ловуны** — звери и монстры, которые бегают и раз в час приносят обезьянок.\n"
+            "• Покупаются один раз и применяются сразу — накопление начинается с нуля.\n"
+            "• Все купленные ловуны **суммируются**: можно собрать сразу всех.\n"
+            "• Чтобы забрать накопленных обезьянок, напиши **`!ловун собрать`**.\n"
+            "• Доход и список купленных: **`!ловун доход`**."
+        )
+    else:
+        intro = (
+            "⭐ **Бусты** — применяются сразу после покупки и работают всегда.\n"
+            "• После покупки у буста **1 звезда из 5** ⭐☆☆☆☆ — его можно прокачивать до 5 звёзд.\n"
+            "• Каждая звезда усиливает бонус; цена следующей прокачки — на карточке.\n"
+            "• Все активные бусты со статой: **`!бусты`**."
+        )
+    header.description = (
+        f"{intro}\n\n🐵 Твой баланс: **{format_monkeys(balance_get(guild_id, user_id))}**"
+        + (f"\n\n{note}" if note else "")
+    )
+    embeds = [header]
+    entry = progress_get(guild_id, user_id)
+    if category == "lovuny":
+        owned = set(entry.get("catchers") or [])
+        for item in LOVUN_ITEMS:
+            is_owned = item["id"] in owned
+            e = discord.Embed(
+                title=f"{item['emoji']} {item['name']}" + (" — ✅ куплен" if is_owned else ""),
+                description=item["desc"],
+                color=discord.Color.green() if is_owned else discord.Color.dark_green(),
+            )
+            e.set_thumbnail(url=_image_url(item["image"]))
+            e.add_field(name="💰 Цена", value=format_monkeys(int(item["price"])), inline=True)
+            e.add_field(name="⏱ Доход", value=f"{format_monkeys(int(item['rate']))} в час", inline=True)
+            e.add_field(name="📦 Статус", value="Куплен ✅" if is_owned else "Не куплен", inline=True)
+            embeds.append(e)
+    else:
+        boosts = entry.get("boosts") or {}
+        for item in BOOST_ITEMS:
+            level = int(boosts.get(item["id"], 0) or 0)
+            bonus = boost_bonus_value(item, level)
+            if level == 0:
+                stars_line = "Не куплен"
+                price_line = f"Покупка: **{format_monkeys(int(item['price']))}**"
+            elif level >= MAX_BOOST_STARS:
+                stars_line = f"{shop_stars(level)} — максимум"
+                price_line = "Максимум ⭐⭐⭐⭐⭐"
+            else:
+                stars_line = f"{shop_stars(level)} ({level}/{MAX_BOOST_STARS})"
+                price_line = f"Прокачка: **{format_monkeys(boost_upgrade_price(item, level))}**"
+            e = discord.Embed(
+                title=f"{item['emoji']} {item['name']}" + (" — ✅ куплен" if level else ""),
+                description=(
+                    f"{item['desc']}\n"
+                    f"+{int(round(float(item['bonus']) * 100))}% на 1★ и +{int(round(float(item['step']) * 100))}% "
+                    f"за каждую следующую звезду."
+                ),
+                color=discord.Color.gold() if level else discord.Color.dark_gold(),
+            )
+            e.set_thumbnail(url=_image_url(item["image"]))
+            e.add_field(name="⭐ Звёзды", value=stars_line, inline=True)
+            e.add_field(name="✨ Твой бонус", value=_pct(bonus) if level else "—", inline=True)
+            e.add_field(name="💰 Цена", value=price_line, inline=True)
+            embeds.append(e)
+    return embeds
+
+
+class ShopView(discord.ui.View):
+    def __init__(self, guild: discord.Guild, user: Any, category: str = "lovuny") -> None:
+        super().__init__(timeout=900)
+        self.guild = guild
+        self.user = user
+        self.category = category if category in SHOP_CATEGORIES else "lovuny"
+        self.message: Any = None
+        self._build()
+
+    def _build(self) -> None:
+        uid = f"{int(time.time() * 1000) % 10_000_000}{random.randint(1000, 9999)}"
+        for cat_id, label in (("lovuny", "🐾 Ловуны"), ("boosts", "⭐ Бусты")):
+            button = discord.ui.Button(
+                label=label,
+                style=discord.ButtonStyle.primary if cat_id == self.category else discord.ButtonStyle.secondary,
+                custom_id=f"shop:{uid}:cat:{cat_id}",
+            )
+            button.callback = self._make_cat(cat_id)
+            self.add_item(button)
+        entry = progress_get(self.guild.id, self.user.id)
+        if self.category == "lovuny":
+            owned = set(entry.get("catchers") or [])
+            for item in LOVUN_ITEMS:
+                if item["id"] in owned:
+                    button = discord.ui.Button(
+                        label=f"✅ {item['name']} — куплен",
+                        style=discord.ButtonStyle.secondary,
+                        disabled=True,
+                        custom_id=f"shop:{uid}:lovun:{item['id']}",
+                    )
+                else:
+                    button = discord.ui.Button(
+                        label=f"{item['emoji']} {item['name']} · {format_price(int(item['price']))}",
+                        style=discord.ButtonStyle.success,
+                        custom_id=f"shop:{uid}:lovun:{item['id']}",
+                    )
+                    button.callback = self._make_buy("lovun", item["id"])
+                self.add_item(button)
+        else:
+            boosts = entry.get("boosts") or {}
+            for item in BOOST_ITEMS:
+                level = int(boosts.get(item["id"], 0) or 0)
+                if level >= MAX_BOOST_STARS:
+                    button = discord.ui.Button(
+                        label=f"⭐ {item['name']} — максимум",
+                        style=discord.ButtonStyle.secondary,
+                        disabled=True,
+                        custom_id=f"shop:{uid}:boost:{item['id']}",
+                    )
+                elif level == 0:
+                    button = discord.ui.Button(
+                        label=f"🛒 {item['name']} · {format_price(int(item['price']))}",
+                        style=discord.ButtonStyle.success,
+                        custom_id=f"shop:{uid}:boost:{item['id']}",
+                    )
+                    button.callback = self._make_buy("boost", item["id"])
+                else:
+                    button = discord.ui.Button(
+                        label=f"⬆️ {item['name']} · {format_price(boost_upgrade_price(item, level))}",
+                        style=discord.ButtonStyle.primary,
+                        custom_id=f"shop:{uid}:boost:{item['id']}",
+                    )
+                    button.callback = self._make_buy("boost", item["id"])
+                self.add_item(button)
+
+    async def _guard(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            try:
+                await interaction.response.send_message(
+                    "🛒 Это чужой магазин! Открой свой: `!магазин`.",
+                    ephemeral=True,
+                )
+            except discord.HTTPException:
+                pass
+            return False
+        return True
+
+    def _make_cat(self, cat_id: str):
+        async def callback(interaction: discord.Interaction) -> None:
+            if not await self._guard(interaction):
+                return
+            new_view = ShopView(self.guild, self.user, cat_id)
+            new_view.message = getattr(interaction, "message", None) or self.message
+            await interaction.response.edit_message(
+                embeds=build_shop_embeds(self.guild.id, self.user.id, cat_id),
+                view=new_view,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        return callback
+
+    def _make_buy(self, kind: str, item_id: str):
+        async def callback(interaction: discord.Interaction) -> None:
+            if not await self._guard(interaction):
+                return
+            if kind == "lovun":
+                ok, note = buy_lovun(self.guild.id, self.user.id, item_id)
+            else:
+                ok, note = buy_or_upgrade_boost(self.guild.id, self.user.id, item_id)
+            if not ok:
+                try:
+                    await interaction.response.send_message(note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+                except discord.HTTPException:
+                    pass
+                return
+            new_view = ShopView(self.guild, self.user, self.category)
+            new_view.message = getattr(interaction, "message", None) or self.message
+            await interaction.response.edit_message(
+                embeds=build_shop_embeds(self.guild.id, self.user.id, self.category, note=note),
+                view=new_view,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        return callback
+
+
+async def say_shop(ctx: commands.Context, category_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    word = str(category_raw or "").strip().casefold()
+    category = "boosts" if word in ("бусты", "буст", "boosts") else "lovuny"
+    view = ShopView(ctx.guild, ctx.author, category)
+    try:
+        message = await ctx.reply(
+            embeds=build_shop_embeds(ctx.guild.id, ctx.author.id, category),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.HTTPException:
+        log.exception("Не удалось отправить магазин")
+        return
+    view.message = message
+
+
+@bot.hybrid_command(name="магазин", description="Магазин: ловуны и бусты")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты")
+async def magazin_cmd(ctx: commands.Context, *, category: str = "") -> None:
+    await say_shop(ctx, category)
+
+
+@bot.hybrid_command(name="шоп", description="Магазин: ловуны и бусты")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты")
+async def shop_cmd(ctx: commands.Context, *, category: str = "") -> None:
+    await say_shop(ctx, category)
+
+
+@bot.hybrid_command(name="магаз", description="Магазин: ловуны и бусты")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты")
+async def magaz_cmd(ctx: commands.Context, *, category: str = "") -> None:
+    await say_shop(ctx, category)
+
+
+# ===================== ЛОВУНЫ И БУСТЫ =====================
+
+def build_lovun_income_embed(guild_id: int, user_id: int) -> discord.Embed:
+    entry = catcher_accrue(guild_id, user_id)
+    rate = catcher_rate(entry)
+    pending = float(entry.get("catcher_pending") or 0.0)
+    total = int(entry.get("catcher_total") or 0) + int(pending)
+    owned = [LOVUN_BY_ID[cid] for cid in (entry.get("catchers") or []) if cid in LOVUN_BY_ID]
+    embed = image_embed("lovun", color=discord.Color.gold())
+    embed.title = "🐾 Ловуны — доход"
+    lines = [
+        f"⏱ Суммарный доход: **{format_monkeys(rate)} в час**",
+        f"💰 Накоплено и ждёт сбора: **{format_monkeys(int(pending))}**",
+        f"🏆 Принесли за всё время: **{format_monkeys(total)}**",
+        "",
+    ]
+    if owned:
+        lines.append("**Кто куплен:**")
+        for item in owned:
+            lines.append(f"{item['emoji']} {item['name']} — +{format_monkeys(int(item['rate']))} в час")
+    else:
+        lines.append("Ловунов пока нет — купи первого в `!магазин` → «🐾 Ловуны».")
+    lines.append("")
+    lines.append("Забрать накопленное: `!ловун собрать`")
+    embed.description = "\n".join(lines)
+    return embed
+
+
+async def collect_catchers(ctx: commands.Context) -> None:
+    guild_id, user_id = ctx.guild.id, ctx.author.id
+    entry = catcher_accrue(guild_id, user_id)
+    rate = catcher_rate(entry)
+    if rate <= 0:
+        await ctx.reply(
+            "🐾 У тебя пока нет ловунов — купи их в `!магазин` → «🐾 Ловуны».",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    pending = float(entry.get("catcher_pending") or 0.0)
+    amount = int(pending)
+    if amount <= 0:
+        embed = image_embed("lovun", color=discord.Color.gold())
+        embed.title = "🧺 Пока пусто"
+        embed.description = (
+            f"Ловуны ещё не накопили обезьянок — они приносят **{format_monkeys(rate)} в час**.\n"
+            "Загляни позже и снова напиши `!ловун собрать`."
+        )
+        await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        return
+    entry["catcher_pending"] = pending - amount
+    entry["catcher_total"] = int(entry.get("catcher_total") or 0) + amount
+    mark_progress_dirty()
+    new_balance = balance_add(guild_id, user_id, amount)
+    embed = image_embed("lovun", color=discord.Color.gold())
+    embed.title = "🧺 Ловуны принесли добычу!"
+    embed.description = (
+        f"Ты собрал **+{format_monkeys(amount)}** с ловунов! 🐾\n"
+        f"⏱ Они приносят **{format_monkeys(rate)} в час**\n"
+        f"🏆 Всего принесли за всё время: **{format_monkeys(int(entry['catcher_total']))}**\n"
+        f"🐵 Баланс: **{format_monkeys(new_balance)}**"
+    )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+async def say_lovun(ctx: commands.Context, action_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    action = str(action_raw or "").strip().casefold()
+    if action in ("собрать", "забрать", "collect"):
+        await collect_catchers(ctx)
+    elif action in ("", "доход", "income", "статистика", "статы"):
+        await ctx.reply(
+            embed=build_lovun_income_embed(ctx.guild.id, ctx.author.id),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    else:
+        await ctx.reply(
+            "🐾 Напиши `!ловун доход` — сколько приносят ловуны, или `!ловун собрать` — забрать накопленных обезьянок.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+
+@bot.hybrid_command(name="ловун", description="Ловуны: доход и сбор обезьянок")
+@app_commands.describe(action="«доход» — статистика, «собрать» — забрать накопленное")
+async def lovun_cmd(ctx: commands.Context, *, action: str = "") -> None:
+    await say_lovun(ctx, action)
+
+
+def build_boosts_embed(guild_id: int, user_id: int) -> discord.Embed:
+    entry = progress_get(guild_id, user_id)
+    boosts = entry.get("boosts") or {}
+    embed = image_embed("boost", color=discord.Color.gold())
+    embed.title = "⭐ Твои активные бусты"
+    lines: list[str] = []
+    for item in BOOST_ITEMS:
+        level = int(boosts.get(item["id"], 0) or 0)
+        if level <= 0:
+            continue
+        bonus = boost_bonus_value(item, level)
+        lines.append(f"{item['emoji']} **{item['name']}** — {shop_stars(level)} ({level}/{MAX_BOOST_STARS})")
+        lines.append(f"• Эффект: {item['desc']} Твой бонус: **{_pct(bonus)}**")
+        lines.append(
+            f"• База +{int(round(float(item['bonus']) * 100))}%, "
+            f"каждая звезда даёт +{int(round(float(item['step']) * 100))}%"
+        )
+        if level < MAX_BOOST_STARS:
+            lines.append(f"• Следующая прокачка: **{format_monkeys(boost_upgrade_price(item, level))}**")
+        else:
+            lines.append("• Прокачан до максимума ⭐⭐⭐⭐⭐")
+        lines.append("")
+    if not lines:
+        embed.description = (
+            "Активных бустов пока нет. Купи первый в `!магазин` → «⭐ Бусты» — "
+            "они сразу начнут работать! 🛒"
+        )
+    else:
+        embed.description = "\n".join(lines).rstrip()
+        embed.set_footer(text="Прокачивать бусты — в !магазин → «⭐ Бусты»")
+    return embed
+
+
+async def say_boosts(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    await ctx.reply(
+        embed=build_boosts_embed(ctx.guild.id, ctx.author.id),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.hybrid_command(name="бусты", description="Твои активные бусты и их статы")
+async def busty_cmd(ctx: commands.Context) -> None:
+    await say_boosts(ctx)
 
 
 PORNO_URL = "https://rt.pornhub.org/"
@@ -3323,7 +4227,10 @@ async def say_robbery(ctx: commands.Context) -> None:
     roll = random.random()
     guild_id = ctx.guild.id
     user_id = ctx.author.id
-    if roll < ROBBERY_SUCCESS_CHANCE:
+    robber_bonus = boost_bonus_for(guild_id, user_id, "thief")
+    success_chance = min(0.95, ROBBERY_SUCCESS_CHANCE + robber_bonus)
+    fail_chance = max(0.0, ROBBERY_FAIL_CHANCE - robber_bonus)
+    if roll < success_chance:
         amount = random.randint(ROBBERY_SUCCESS_MIN, ROBBERY_SUCCESS_MAX)
         new_balance = balance_add(guild_id, user_id, amount)
         phrase = random.choice(ROBBERY_SUCCESS_PHRASES)
@@ -3336,7 +4243,7 @@ async def say_robbery(ctx: commands.Context) -> None:
             ),
             color=ROBBERY_COLOR,
         )
-    elif roll < ROBBERY_SUCCESS_CHANCE + ROBBERY_FAIL_CHANCE:
+    elif roll < success_chance + fail_chance:
         phrase = random.choice(ROBBERY_FAIL_PHRASES)
         embed = discord.Embed(
             title="🚨 Ограбление провалилось!",
@@ -3805,10 +4712,16 @@ async def topperdunshchikov_cmd(ctx: commands.Context) -> None:
 
 # ═══════════════════════ ⚔️ ДУЭЛЬ ═══════════════════════
 DUEL_TIMEOUT = 60.0
+DUEL_BASE_HIT_CHANCE = 0.5
 DUEL_COLOR = discord.Color.from_rgb(255, 196, 0)
 DUEL_MISS_COLOR = discord.Color.from_rgb(255, 140, 0)
 DUEL_GRAY = discord.Color.from_rgb(110, 113, 125)
 DUEL_BUSY: set[tuple[int, int]] = set()
+
+
+def duel_hit_chance(guild_id: int, user_id: int) -> float:
+    """Шанс попадания на выстреле: 50% + бонус «Меткий стрелок»."""
+    return min(1.0, DUEL_BASE_HIT_CHANCE + boost_bonus_for(guild_id, user_id, "sniper"))
 
 
 def _duel_name(member: Any) -> str:
@@ -3885,12 +4798,21 @@ def build_duel_challenge_embed(duel: DuelState) -> discord.Embed:
             f"**{challenger_name}** вызывает **{target_name}** на дуэль!\n"
             f"{bet_line}\n\n"
             f"⏳ У **{target_name}** есть **{int(DUEL_TIMEOUT)} секунд**, чтобы принять вызов.\n"
-            f"Нажимать кнопки может только **{target_name}**."
+            f"🔒 Кнопки «Принять» и «Отказаться» активны только для **{target_name}**."
         ),
         color=DUEL_COLOR,
     )
     attach_image(embed, "duel")
     return embed
+
+
+def duel_turn_text(duel: DuelState) -> str:
+    shooter = duel.shooter()
+    chance = int(round(duel_hit_chance(duel.guild.id, shooter.id) * 100))
+    return (
+        f"🎯 Очередь стрелять: **{_duel_name(shooter)}** — кнопка активна только для него!\n"
+        f"🔫 Шанс попадания: **{chance}%**"
+    )
 
 
 def build_duel_shot_embed(duel: DuelState) -> discord.Embed:
@@ -3906,8 +4828,9 @@ def build_duel_shot_embed(duel: DuelState) -> discord.Embed:
         description=(
             f"**{_duel_name(duel.challenger)}** ⚔️ **{_duel_name(duel.target)}**\n"
             f"{bet_line}\n\n"
-            f"🎯 Сейчас стреляет **{_duel_name(shooter)}**!\n"
-            f"Жми «Выстрел» — и посмотрим, попадёшь ли ты в **{_duel_name(other)}**."
+            f"🎯 Сейчас стреляет **{_duel_name(shooter)}** — цель: **{_duel_name(other)}**.\n"
+            f"💥 Жми «Выстрел» на своей очереди — кнопка активна только для **{_duel_name(shooter)}**.\n"
+            f"🔫 Шанс попадания: **{int(round(duel_hit_chance(duel.guild.id, shooter.id) * 100))}%**"
         ),
         color=DUEL_COLOR,
     )
@@ -3922,7 +4845,8 @@ def build_duel_miss_embed(duel: DuelState, shooter: Any) -> discord.Embed:
         description=(
             f"🔫 **{_duel_name(shooter)}** жмёт на курок...\n"
             "💨 Пуля ушла в молоко!\n\n"
-            f"🎯 Теперь стреляет **{_duel_name(other)}**!"
+            f"🎯 Теперь стреляет **{_duel_name(other)}** — кнопка активна только для него!\n"
+            f"🔫 Шанс попадания: **{int(round(duel_hit_chance(duel.guild.id, other.id) * 100))}%**"
         ),
         color=DUEL_MISS_COLOR,
     )
@@ -4026,11 +4950,16 @@ class DuelChallengeView(discord.ui.View):
                 return
         self.stop()
         duel.stage = "shooting"
-        duel.order = [duel.target, duel.challenger]
+        # Кто стреляет первым — решает жребий 50/50; дальше каждый бьёт со своим шансом
+        duel.order = [duel.target, duel.challenger] if random.random() < 0.5 else [duel.challenger, duel.target]
         duel.turn_index = 0
-        duel.winner_id = duel.target.id if random.random() < 0.5 else duel.challenger.id
+        duel.winner_id = None
+        shooter = duel.shooter()
         await interaction.response.edit_message(
-            content="", embed=build_duel_shot_embed(duel), view=DuelShotView(duel)
+            content=f"{shooter.mention}, твой ход! 🔫",
+            embed=build_duel_shot_embed(duel),
+            view=DuelShotView(duel),
+            allowed_mentions=discord.AllowedMentions(users=True),
         )
 
     async def on_decline(self, interaction: discord.Interaction) -> None:
@@ -4071,8 +5000,10 @@ class DuelShotView(discord.ui.View):
         super().__init__(timeout=None)
         self.duel = duel
         self.message: Any = None
+        shooter = duel.shooter()
+        shooter_name = getattr(shooter, "display_name", None) or getattr(shooter, "name", None) or "игрок"
         self.shoot_button = discord.ui.Button(
-            label="🔫 Выстрел",
+            label=f"🔫 Выстрел · ходит {str(shooter_name)[:22]}",
             style=discord.ButtonStyle.danger,
             custom_id=f"duel:{duel.uid}:shoot:{duel.turn_index}",
         )
@@ -4086,7 +5017,7 @@ class DuelShotView(discord.ui.View):
         if interaction.user.id != shooter.id:
             try:
                 await interaction.response.send_message(
-                    f"⛔ Сейчас не твой ход! Стреляет **{_duel_name(shooter)}**.",
+                    f"⛔ Сейчас не твой ход! Кнопка «Выстрел» активна только для **{_duel_name(shooter)}**.",
                     ephemeral=True,
                 )
             except discord.HTTPException:
@@ -4099,8 +5030,10 @@ class DuelShotView(discord.ui.View):
                 pass
             return
         self.stop()
-        if shooter.id == duel.winner_id:
+        chance = duel_hit_chance(duel.guild.id, shooter.id)
+        if random.random() < chance:
             duel.stage = "finished"
+            duel.winner_id = shooter.id
             _duel_release(duel)
             winner_balance = None
             loser_balance = None
@@ -4110,9 +5043,15 @@ class DuelShotView(discord.ui.View):
             embed = build_duel_win_embed(duel, shooter, other, winner_balance, loser_balance)
             await interaction.response.edit_message(content="", embed=embed, view=None)
         else:
-            duel.turn_index += 1
+            duel.turn_index = 1 - duel.turn_index
+            next_shooter = duel.shooter()
             embed = build_duel_miss_embed(duel, shooter)
-            await interaction.response.edit_message(content="", embed=embed, view=DuelShotView(duel))
+            await interaction.response.edit_message(
+                content=f"{next_shooter.mention}, твой ход! 🔫",
+                embed=embed,
+                view=DuelShotView(duel),
+                allowed_mentions=discord.AllowedMentions(users=True),
+            )
 
 
 async def say_duel(ctx: commands.Context, target_raw: str = "", bet_raw: str = "") -> None:
