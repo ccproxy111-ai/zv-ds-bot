@@ -1198,7 +1198,7 @@
   }
 
   function cfgForUi(gid) {
-    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, cooldowns: {}, blocked: {}, delcmd: {} };
+    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, video_channel_id: null, cooldowns: {}, blocked: {}, delcmd: {} };
     var raw = settings[gid];
     if (!raw || typeof raw !== 'object') return cfg;
     var rawChannels = raw.channels;
@@ -1222,6 +1222,7 @@
       }
     }
     cfg.log_channel_id = raw.log_channel_id != null ? String(raw.log_channel_id) : null;
+    cfg.video_channel_id = raw.video_channel_id != null ? String(raw.video_channel_id) : null;
     cfg.cooldowns = cooldownsFromStored(raw);
     cfg.blocked = {};
     var rawBlocks = raw.blocked_commands;
@@ -1253,7 +1254,7 @@
   }
 
   function cfgToStored(cfg) {
-    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, cooldowns: {}, blocked_commands: {}, delete_commands: {} };
+    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, video_channel_id: cfg.video_channel_id || null, cooldowns: {}, blocked_commands: {}, delete_commands: {} };
     Object.keys(cfg.channels).forEach(function (cid) {
       out.channels[String(cid)] = copyRules(cfg.channels[cid]);
     });
@@ -1802,12 +1803,20 @@
     var logOptions = '<option value="">— не вести логи —</option>' + channels.map(function (c) {
       return '<option value="' + esc(c.id) + '"' + (draft.log_channel_id === String(c.id) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
     }).join('');
+    var videoOptions = '<option value="">— сам найдёт в категории «Каналы бота» —</option>' + channels.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (draft.video_channel_id === String(c.id) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
+    }).join('');
     var now = new Date();
     return '<div class="tab-panel">' +
       '<section class="card">' +
         '<div class="card-head"><h2>📝 Канал для логов</h2></div>' +
         '<p class="card-sub">Общий для всего сервера: сюда бот пишет, кто что нарушил и в каком канале. Не нужны логи — оставь «не вести логи».</p>' +
         '<div class="log-pick"><select id="logChannel">' + logOptions + '</select></div>' +
+      '</section>' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>📹 Видео дня</h2></div>' +
+        '<p class="card-sub">Раз в 24 часа бот присылает сюда случайное смешное видео с главной YouTube: превью, под ним название, ещё ниже ссылка. Не выбрано — бот сам найдёт канал «видео дня» в категории «Каналы бота».</p>' +
+        '<div class="log-pick"><select id="videoChannel">' + videoOptions + '</select></div>' +
       '</section>' +
       '<section class="card">' +
         '<div class="card-head"><h2>⚙️ О сервере</h2></div>' +
@@ -2121,6 +2130,13 @@
       renderGuildPanel();
     } else if (t.matches('#logChannel')) {
       draft.log_channel_id = t.value ? String(t.value) : null;
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      playSound('click');
+      updateSaveUi();
+    } else if (t.matches('#videoChannel')) {
+      draft.video_channel_id = t.value ? String(t.value) : null;
       dirty = true;
       errorText = '';
       saveNoticeType = '';
