@@ -2392,7 +2392,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("пук", "пукнуть, пукать, пуки, пердануть, пёрнуть, пернуть", "💨", "пукнуть и добавить в прогресс"),
     ("топпердунов", "топпукальщиков, топпуканов, топпуков, топпердуняр, топпердунщиков", "💨", "топ-5 по пукам"),
     ("собрать", "", "🗑️", "собрать мусор (выбор: мусор)"),
-    ("мусор", "", "🗑️", "показать мусор и продать его"),
+    ("мусор", "", "🗑️", "показать мусор, собрать или продать его"),
     ("магазин", "шоп, магаз", "🛒", "магазин: ловуны и бусты"),
     ("ловун", "", "🐾", "ловуны: доход и собрать обезьянок"),
     ("бусты", "", "⭐", "твои активные бусты и их статы"),
@@ -3281,6 +3281,7 @@ def build_trash_view_embed(grams: int) -> discord.Embed:
     embed.description = (
         f"У тебя **{format_trash(grams)}** мусора.\n"
         f"💰 Можно выручить: **{format_monkeys(trash_value(grams))}**\n\n"
+        f"🧹 Собрать ещё: `!мусор собрать` (или `!собрать мусор`)\n"
         f"♻️ Продать всё: `!мусор продать`\n"
         f"♻️ Продать часть: `!мусор продать 500` (100 г = 10 обезьянок)"
     )
@@ -3367,8 +3368,12 @@ async def say_trash(ctx: commands.Context, action_raw: str = "", amount_raw: str
     if action in ("продать", "продажа", "сдать", "sell"):
         await sell_trash(ctx, amount_raw)
         return
+    if action in ("собрать", "собирать", "насобирать", "collect"):
+        await say_collect(ctx, "мусор")
+        return
     await ctx.reply(
-        "🗑️ Напиши `!мусор` — показать мусор или `!мусор продать` — продать его (100 г = 10 обезьянок).",
+        "🗑️ Напиши `!мусор` — показать мусор, `!мусор собрать` — собрать мусор "
+        "или `!мусор продать` — продать его (100 г = 10 обезьянок).",
         allowed_mentions=discord.AllowedMentions.none(),
     )
 
@@ -3544,13 +3549,7 @@ def buy_or_upgrade_boost(guild_id: int, user_id: int, boost_id: str) -> tuple[bo
     )
 
 
-def build_shop_embeds(guild_id: int, user_id: int, category: str, note: str = "") -> list[discord.Embed]:
-    if category not in SHOP_CATEGORIES:
-        category = "lovuny"
-    header = discord.Embed(
-        title=f"🛒 Магазин · {SHOP_CAT_TITLES[category]}",
-        color=discord.Color.gold() if category == "lovuny" else discord.Color.blurple(),
-    )
+def shop_header_text(guild_id: int, user_id: int, category: str, note: str = "") -> str:
     if category == "lovuny":
         intro = (
             "🐾 **Ловуны** — звери и монстры, которые бегают и раз в час приносят обезьянок.\n"
@@ -3563,124 +3562,135 @@ def build_shop_embeds(guild_id: int, user_id: int, category: str, note: str = ""
         intro = (
             "⭐ **Бусты** — применяются сразу после покупки и работают всегда.\n"
             "• После покупки у буста **1 звезда из 5** ⭐☆☆☆☆ — его можно прокачивать до 5 звёзд.\n"
-            "• Каждая звезда усиливает бонус; цена следующей прокачки — на карточке.\n"
+            "• Каждая звезда усиливает бонус; цена следующей прокачки — рядом с товаром.\n"
             "• Все активные бусты со статой: **`!бусты`**."
         )
-    header.description = (
-        f"{intro}\n\n🐵 Твой баланс: **{format_monkeys(balance_get(guild_id, user_id))}**"
-        + (f"\n\n{note}" if note else "")
+    text = (
+        f"## 🛒 Магазин · {SHOP_CAT_TITLES[category]}\n"
+        f"{intro}\n\n"
+        f"🐵 Твой баланс: **{format_monkeys(balance_get(guild_id, user_id))}**"
     )
-    embeds = [header]
-    entry = progress_get(guild_id, user_id)
-    if category == "lovuny":
-        owned = set(entry.get("catchers") or [])
-        for item in LOVUN_ITEMS:
-            is_owned = item["id"] in owned
-            e = discord.Embed(
-                title=f"{item['emoji']} {item['name']}" + (" — ✅ куплен" if is_owned else ""),
-                description=item["desc"],
-                color=discord.Color.green() if is_owned else discord.Color.dark_green(),
-            )
-            e.set_thumbnail(url=_image_url(item["image"]))
-            e.add_field(name="💰 Цена", value=format_monkeys(int(item["price"])), inline=True)
-            e.add_field(name="⏱ Доход", value=f"{format_monkeys(int(item['rate']))} в час", inline=True)
-            e.add_field(name="📦 Статус", value="Куплен ✅" if is_owned else "Не куплен", inline=True)
-            embeds.append(e)
-    else:
-        boosts = entry.get("boosts") or {}
-        for item in BOOST_ITEMS:
-            level = int(boosts.get(item["id"], 0) or 0)
-            bonus = boost_bonus_value(item, level)
-            if level == 0:
-                stars_line = "Не куплен"
-                price_line = f"Покупка: **{format_monkeys(int(item['price']))}**"
-            elif level >= MAX_BOOST_STARS:
-                stars_line = f"{shop_stars(level)} — максимум"
-                price_line = "Максимум ⭐⭐⭐⭐⭐"
-            else:
-                stars_line = f"{shop_stars(level)} ({level}/{MAX_BOOST_STARS})"
-                price_line = f"Прокачка: **{format_monkeys(boost_upgrade_price(item, level))}**"
-            e = discord.Embed(
-                title=f"{item['emoji']} {item['name']}" + (" — ✅ куплен" if level else ""),
-                description=(
-                    f"{item['desc']}\n"
-                    f"+{int(round(float(item['bonus']) * 100))}% на 1★ и +{int(round(float(item['step']) * 100))}% "
-                    f"за каждую следующую звезду."
-                ),
-                color=discord.Color.gold() if level else discord.Color.dark_gold(),
-            )
-            e.set_thumbnail(url=_image_url(item["image"]))
-            e.add_field(name="⭐ Звёзды", value=stars_line, inline=True)
-            e.add_field(name="✨ Твой бонус", value=_pct(bonus) if level else "—", inline=True)
-            e.add_field(name="💰 Цена", value=price_line, inline=True)
-            embeds.append(e)
-    return embeds
+    if note:
+        text += f"\n\n{note}"
+    return text
 
 
-class ShopView(discord.ui.View):
-    def __init__(self, guild: discord.Guild, user: Any, category: str = "lovuny") -> None:
+class ShopView(discord.ui.LayoutView):
+    """Магазин на Components V2: цена и кнопка покупки стоят в одной секции рядом с товаром."""
+
+    def __init__(self, guild: discord.Guild, user: Any, category: str = "lovuny", note: str = "") -> None:
         super().__init__(timeout=900)
         self.guild = guild
         self.user = user
         self.category = category if category in SHOP_CATEGORIES else "lovuny"
+        self.note = note
         self.message: Any = None
         self._build()
 
     def _build(self) -> None:
         uid = f"{int(time.time() * 1000) % 10_000_000}{random.randint(1000, 9999)}"
+        accent = discord.Color.gold() if self.category == "lovuny" else discord.Color.blurple()
+        container = discord.ui.Container(accent_colour=accent)
+        container.add_item(discord.ui.TextDisplay(shop_header_text(self.guild.id, self.user.id, self.category, self.note)))
+        cat_row = discord.ui.ActionRow()
         for cat_id, label in (("lovuny", "🐾 Ловуны"), ("boosts", "⭐ Бусты")):
-            button = discord.ui.Button(
+            cat_button = discord.ui.Button(
                 label=label,
                 style=discord.ButtonStyle.primary if cat_id == self.category else discord.ButtonStyle.secondary,
                 custom_id=f"shop:{uid}:cat:{cat_id}",
             )
-            button.callback = self._make_cat(cat_id)
-            self.add_item(button)
+            cat_button.callback = self._make_cat(cat_id)
+            cat_row.add_item(cat_button)
+        container.add_item(cat_row)
         entry = progress_get(self.guild.id, self.user.id)
         if self.category == "lovuny":
             owned = set(entry.get("catchers") or [])
             for item in LOVUN_ITEMS:
-                if item["id"] in owned:
-                    button = discord.ui.Button(
+                is_owned = item["id"] in owned
+                container.add_item(discord.ui.Section(
+                    discord.ui.TextDisplay(
+                        f"### {item['emoji']} {item['name']}" + (" — ✅ куплен" if is_owned else "")
+                        + f"\n{item['desc']}\n"
+                        f"⏱ Доход: **{format_monkeys(int(item['rate']))} в час**"
+                    ),
+                    accessory=discord.ui.Thumbnail(_image_url(item["image"]), description=item["name"]),
+                ))
+                status = "Куплен ✅" if is_owned else "Не куплен"
+                if is_owned:
+                    buy_button = discord.ui.Button(
                         label=f"✅ {item['name']} — куплен",
                         style=discord.ButtonStyle.secondary,
                         disabled=True,
                         custom_id=f"shop:{uid}:lovun:{item['id']}",
                     )
                 else:
-                    button = discord.ui.Button(
-                        label=f"{item['emoji']} {item['name']} · {format_price(int(item['price']))}",
+                    buy_button = discord.ui.Button(
+                        label=f"🛒 Купить · {format_price(int(item['price']))}",
                         style=discord.ButtonStyle.success,
                         custom_id=f"shop:{uid}:lovun:{item['id']}",
                     )
-                    button.callback = self._make_buy("lovun", item["id"])
-                self.add_item(button)
+                    buy_button.callback = self._make_buy("lovun", item["id"])
+                container.add_item(discord.ui.Section(
+                    discord.ui.TextDisplay(
+                        f"💰 Цена: **{format_monkeys(int(item['price']))}** · 📦 Статус: {status}"
+                    ),
+                    accessory=buy_button,
+                ))
+                container.add_item(discord.ui.Separator())
         else:
             boosts = entry.get("boosts") or {}
             for item in BOOST_ITEMS:
                 level = int(boosts.get(item["id"], 0) or 0)
-                if level >= MAX_BOOST_STARS:
-                    button = discord.ui.Button(
+                bonus = boost_bonus_value(item, level)
+                container.add_item(discord.ui.Section(
+                    discord.ui.TextDisplay(
+                        f"### {item['emoji']} {item['name']}" + (" — ✅ куплен" if level else "")
+                        + f"\n{item['desc']}\n"
+                        f"+{int(round(float(item['bonus']) * 100))}% на 1★ и "
+                        f"+{int(round(float(item['step']) * 100))}% за каждую следующую звезду."
+                    ),
+                    accessory=discord.ui.Thumbnail(_image_url(item["image"]), description=item["name"]),
+                ))
+                if level == 0:
+                    stats_text = (
+                        f"⭐ Звёзды: {shop_stars(0)} · ✨ Твой бонус: — · "
+                        f"💰 Покупка: **{format_monkeys(int(item['price']))}**"
+                    )
+                    buy_button = discord.ui.Button(
+                        label=f"🛒 Купить · {format_price(int(item['price']))}",
+                        style=discord.ButtonStyle.success,
+                        custom_id=f"shop:{uid}:boost:{item['id']}",
+                    )
+                    buy_button.callback = self._make_buy("boost", item["id"])
+                elif level >= MAX_BOOST_STARS:
+                    stats_text = (
+                        f"⭐ Звёзды: {shop_stars(level)} ({level}/{MAX_BOOST_STARS}) · "
+                        f"✨ Твой бонус: **{_pct(bonus)}** · 🏆 Максимум"
+                    )
+                    buy_button = discord.ui.Button(
                         label=f"⭐ {item['name']} — максимум",
                         style=discord.ButtonStyle.secondary,
                         disabled=True,
                         custom_id=f"shop:{uid}:boost:{item['id']}",
                     )
-                elif level == 0:
-                    button = discord.ui.Button(
-                        label=f"🛒 {item['name']} · {format_price(int(item['price']))}",
-                        style=discord.ButtonStyle.success,
-                        custom_id=f"shop:{uid}:boost:{item['id']}",
-                    )
-                    button.callback = self._make_buy("boost", item["id"])
                 else:
-                    button = discord.ui.Button(
-                        label=f"⬆️ {item['name']} · {format_price(boost_upgrade_price(item, level))}",
+                    upgrade_price = boost_upgrade_price(item, level)
+                    stats_text = (
+                        f"⭐ Звёзды: {shop_stars(level)} ({level}/{MAX_BOOST_STARS}) · "
+                        f"✨ Твой бонус: **{_pct(bonus)}** · ⬆️ Прокачка: **{format_monkeys(upgrade_price)}**"
+                    )
+                    buy_button = discord.ui.Button(
+                        label=f"⬆️ Прокачать · {format_price(upgrade_price)}",
                         style=discord.ButtonStyle.primary,
                         custom_id=f"shop:{uid}:boost:{item['id']}",
                     )
-                    button.callback = self._make_buy("boost", item["id"])
-                self.add_item(button)
+                    buy_button.callback = self._make_buy("boost", item["id"])
+                container.add_item(discord.ui.Section(discord.ui.TextDisplay(stats_text), accessory=buy_button))
+                container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            "-# Кнопка рядом с товаром — купить или прокачать. Открыть магазин заново: `!магазин`."
+        ))
+        self.add_item(container)
 
     async def _guard(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user.id:
@@ -3700,11 +3710,7 @@ class ShopView(discord.ui.View):
                 return
             new_view = ShopView(self.guild, self.user, cat_id)
             new_view.message = getattr(interaction, "message", None) or self.message
-            await interaction.response.edit_message(
-                embeds=build_shop_embeds(self.guild.id, self.user.id, cat_id),
-                view=new_view,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+            await interaction.response.edit_message(view=new_view)
         return callback
 
     def _make_buy(self, kind: str, item_id: str):
@@ -3721,13 +3727,9 @@ class ShopView(discord.ui.View):
                 except discord.HTTPException:
                     pass
                 return
-            new_view = ShopView(self.guild, self.user, self.category)
+            new_view = ShopView(self.guild, self.user, self.category, note=note)
             new_view.message = getattr(interaction, "message", None) or self.message
-            await interaction.response.edit_message(
-                embeds=build_shop_embeds(self.guild.id, self.user.id, self.category, note=note),
-                view=new_view,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+            await interaction.response.edit_message(view=new_view)
         return callback
 
 
@@ -3739,11 +3741,7 @@ async def say_shop(ctx: commands.Context, category_raw: str = "") -> None:
     category = "boosts" if word in ("бусты", "буст", "boosts") else "lovuny"
     view = ShopView(ctx.guild, ctx.author, category)
     try:
-        message = await ctx.reply(
-            embeds=build_shop_embeds(ctx.guild.id, ctx.author.id, category),
-            view=view,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        message = await ctx.reply(view=view, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
         log.exception("Не удалось отправить магазин")
         return
