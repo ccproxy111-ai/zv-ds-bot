@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import difflib
 import json
 import logging
 import math
@@ -505,8 +506,13 @@ def normalize_progress(raw: Any) -> dict[str, dict[str, dict[str, int]]]:
             bank = max(0, _to_int(entry.get("bank")) or 0)
             jerk = max(0, _to_int(entry.get("jerk")) or 0)
             pee = max(0, _to_int(entry.get("pee")) or 0)
-            if quota > 0 or poop > 0 or bank > 0 or jerk > 0 or pee > 0:
-                clean[str(uid)] = {"work_quota": quota, "poop": poop, "bank": bank, "jerk": jerk, "pee": pee}
+            burp = max(0, _to_int(entry.get("burp")) or 0)
+            fart = max(0, _to_int(entry.get("fart")) or 0)
+            if quota > 0 or poop > 0 or bank > 0 or jerk > 0 or pee > 0 or burp > 0 or fart > 0:
+                clean[str(uid)] = {
+                    "work_quota": quota, "poop": poop, "bank": bank, "jerk": jerk, "pee": pee,
+                    "burp": burp, "fart": fart,
+                }
         if clean:
             out[str(gid)] = clean
     return out
@@ -546,16 +552,16 @@ def progress_get(guild_id: int, user_id: int) -> dict[str, int]:
     entry = PROGRESS.get(str(guild_id), {}).get(str(user_id))
     if isinstance(entry, dict):
         return entry
-    return {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0}
+    return {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0}
 
 
 def progress_set(guild_id: int, user_id: int, key: str, value: int) -> None:
     global PROGRESS_DIRTY, PROGRESS_VERSION
     gid, uid = str(guild_id), str(user_id)
     users = PROGRESS.setdefault(gid, {})
-    entry = users.setdefault(uid, {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0})
+    entry = users.setdefault(uid, {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0})
     entry[key] = max(0, int(value))
-    if all(int(entry.get(k, 0)) == 0 for k in ("work_quota", "poop", "bank", "jerk", "pee")):
+    if all(int(entry.get(k, 0)) == 0 for k in ("work_quota", "poop", "bank", "jerk", "pee", "burp", "fart")):
         users.pop(uid, None)
         if not users:
             PROGRESS.pop(gid, None)
@@ -1029,15 +1035,76 @@ async def log_deletion(message: discord.Message, reasons: list[str], deleted: bo
         log.exception("Не удалось отправить запись в канал логов")
 
 
+UNKNOWN_COMMAND_PREFIXES = ("!", "/")
+
+
+def known_command_names() -> set[str]:
+    names = {cmd.name.casefold() for cmd in bot.commands}
+    for cmd in bot.tree.get_commands():
+        names.add(cmd.name.casefold())
+    return names
+
+
+def suggest_command_name(name: str) -> str | None:
+    key = name.strip().casefold()
+    if not key:
+        return None
+    names = sorted({cmd.name for cmd in bot.commands})
+    folded = {n.casefold(): n for n in names}
+    if key in folded:
+        return None
+    # укороченная команда — начало существующей
+    prefix_matches = [n for n in names if n.casefold().startswith(key)]
+    if len(key) >= 2 and prefix_matches:
+        prefix_matches.sort(key=lambda n: (len(n), n))
+        return prefix_matches[0]
+    # небольшая опечатка
+    close = difflib.get_close_matches(key, list(folded.keys()), n=1, cutoff=0.6)
+    if close:
+        return folded[close[0]]
+    return None
+
+
+def build_unknown_command_reply(content: str) -> str | None:
+    text = (content or "").strip()
+    if not text or text[0] not in UNKNOWN_COMMAND_PREFIXES:
+        return None
+    prefix = text[0]
+    rest = text[1:].strip()
+    if not rest:
+        return None
+    name = rest.split()[0]
+    if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", name):
+        return None
+    if name.casefold() in known_command_names():
+        return None
+    suggestion = suggest_command_name(name)
+    lines = [f"❓ Неизвестная команда: **{prefix}{name}**"]
+    if suggestion:
+        lines.append(f"💡 Возможно, вы имели в виду: **{prefix}{suggestion}**")
+    lines.append("📖 Чтобы узнать все команды, напиши **!команды**")
+    return "\n".join(lines)
+
+
 @bot.event
 async def on_message(message: discord.Message) -> None:
     if message.guild is None or message.author.bot:
         return
 
-    if message.content.startswith(bot.command_prefix):
+    content = message.content or ""
+    if content.startswith(bot.command_prefix):
         ctx = await bot.get_context(message)
         if ctx.valid:
             await bot.invoke(ctx)
+            return
+        reply_text = build_unknown_command_reply(content)
+        if reply_text:
+            await message.reply(reply_text, allowed_mentions=discord.AllowedMentions.none())
+            return
+    elif content.startswith("/"):
+        reply_text = build_unknown_command_reply(content)
+        if reply_text:
+            await message.reply(reply_text, allowed_mentions=discord.AllowedMentions.none())
             return
 
     rules = rules_for_channel(guild_config(message.guild.id), message.channel)
@@ -2051,24 +2118,33 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("казино", "каз, деп", "🎰", "ставка: удвоить или проиграть"),
     ("балтоп", "баланстоп", "🏆", "топ-5 по обезьянкам"),
     ("кража", "украсть", "🥷", "украсть обезьянок у участника"),
+    ("ограбление", "граба", "🦹", "ограбить банк: 2500–10000 или штраф"),
     ("перевести", "перевод, сбп, перекинуть", "💸", "перевести обезьянок (комиссия 10%)"),
     ("банк", "", "🏦", "банк: пополнить или снять электронных обезьянок"),
     ("какать", "покакать, срать, посрать", "💩", "покакать и добавить в прогресс"),
     ("топкакунов", "топкакашек, топкакашки, топсрунов, какашкитоп, срунытоп", "💩", "топ-5 по какашкам"),
     ("67", "", "🖕", "грубый мем 67"),
-    ("порно", "", "🔞", "ссылка на порно"),
+    ("iq", "", "🧠", "ваш IQ от 0 до 300"),
+    ("порно", "порнуха", "🔞", "ссылка на порно"),
     ("дрочить", "дрочка", "💦", "дрочка: кончить и добавить в прогресс"),
     ("топдрочунов", "дрочкатопы, топдрочил", "💦", "топ-5 по дрочке"),
     ("поссать", "посать, пописать, писать, ссать, мочиться, помочиться", "💛", "поссать и добавить в прогресс"),
     ("топсыкунов", "топссыкунов, топобоссышей, топссанья, топмочи", "💛", "топ-5 по ссанью"),
+    ("рыгнуть", "рыг, рыгать", "💨", "рыгнуть и добавить в прогресс"),
+    ("топрыгачей", "топрыгунов, топрыгал, топрыг", "💨", "топ-5 по рыганию"),
+    ("пук", "пукнуть, пукать, пуки, пердануть, пёрнуть, пернуть", "💨", "пукнуть и добавить в прогресс"),
+    ("топпердунов", "топпукальщиков, топпуканов, топпуков, топпердуняр, топпердунщиков", "💨", "топ-5 по пукам"),
     ("команды", "", "📖", "список команд"),
 )
 
 
 HELP_PAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("🎮 Развлечения", ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "67", "порно")),
-    ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "перевести", "банк")),
-    ("🎰 Казино, 💩 какашки и прочее", ("казино", "какать", "топкакунов", "дрочить", "топдрочунов", "поссать", "топсыкунов", "команды")),
+    ("🎮 Развлечения", ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "iq", "67", "порно")),
+    ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "ограбление", "перевести", "банк")),
+    ("🎰 Казино, 💩 какашки и прочее", (
+        "казино", "какать", "топкакунов", "дрочить", "топдрочунов", "поссать", "топсыкунов",
+        "рыгнуть", "топрыгачей", "пук", "топпердунов", "команды",
+    )),
 )
 
 
@@ -2818,6 +2894,11 @@ async def porno(ctx: commands.Context) -> None:
     await ctx.reply(PORNO_URL, embed=image_embed("porno"), allowed_mentions=discord.AllowedMentions.none())
 
 
+@bot.hybrid_command(name="порнуха", description="Ссылка для взрослых 🔞")
+async def pornuha(ctx: commands.Context) -> None:
+    await porno.callback(ctx)
+
+
 JERK_MAX_ML = 1001
 JERK_MESSAGES: tuple[str, ...] = (
     "💦 Кончил слабо",
@@ -3086,6 +3167,516 @@ async def topssanya(ctx: commands.Context) -> None:
 @bot.hybrid_command(name="топмочи", description="Топ-5 по ссанью")
 async def topmochi(ctx: commands.Context) -> None:
     await say_pee_top(ctx)
+
+
+ROBBERY_SUCCESS_CHANCE = 0.25
+ROBBERY_FAIL_CHANCE = 0.6
+ROBBERY_FINE_CHANCE = 0.15
+ROBBERY_SUCCESS_MIN = 2500
+ROBBERY_SUCCESS_MAX = 10000
+ROBBERY_FINE_MIN = 500
+ROBBERY_FINE_MAX = 1500
+
+ROBBERY_SUCCESS_PHRASES: tuple[str, ...] = (
+    "🦹 Ты вскрыл сейф банка и вынес всё, что плохо лежало!",
+    "💰 Ограбление века: сигнализация молчала, а ты уже далеко с добычей!",
+    "🏦 Ты прошёл в хранилище через вентиляцию — и не зря!",
+    "🚗 План сработал идеально: подкоп, сейф и быстрый побег!",
+    "🎭 Маска, перчатки, наглость — и банк остался без части обезьянок!",
+)
+ROBBERY_FAIL_PHRASES: tuple[str, ...] = (
+    "🚨 Сигнализация завыла, и ты еле унёс ноги пустым.",
+    "👮 Охрана заметила тебя ещё на входе — пришлось ретироваться.",
+    "🚪 Дверь сейфа оказалась крепче, чем твои планы.",
+    "🐕 Сторожевой пёс проснулся и спугнул тебя.",
+    "📹 Камеры всё записали, а добыча ускользнула.",
+)
+ROBBERY_FINE_PHRASES: tuple[str, ...] = (
+    "🚔 Полиция уже ждала у выхода — пришлось заплатить.",
+    "👮 Тебя поймали с поличным и выписали штраф.",
+    "💰 Охрана вернула деньги и добавила штраф сверху.",
+    "⚖️ Судья строг: штраф за попытку ограбления.",
+    "🚨 Сработала тревога, и штраф прилетел быстрее полиции.",
+)
+ROBBERY_COLOR = discord.Color.from_rgb(255, 196, 0)
+
+
+async def say_robbery(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    roll = random.random()
+    guild_id = ctx.guild.id
+    user_id = ctx.author.id
+    if roll < ROBBERY_SUCCESS_CHANCE:
+        amount = random.randint(ROBBERY_SUCCESS_MIN, ROBBERY_SUCCESS_MAX)
+        new_balance = balance_add(guild_id, user_id, amount)
+        phrase = random.choice(ROBBERY_SUCCESS_PHRASES)
+        embed = discord.Embed(
+            title="🦹 Ограбление банка удалось!",
+            description=(
+                f"{phrase}\n"
+                f"💰 Добыча: **+{format_monkeys(amount)}**\n"
+                f"🐵 Баланс: **{format_monkeys(new_balance)}**"
+            ),
+            color=ROBBERY_COLOR,
+        )
+    elif roll < ROBBERY_SUCCESS_CHANCE + ROBBERY_FAIL_CHANCE:
+        phrase = random.choice(ROBBERY_FAIL_PHRASES)
+        embed = discord.Embed(
+            title="🚨 Ограбление провалилось!",
+            description=(
+                f"{phrase}\n"
+                f"🐵 Баланс без изменений: **{format_monkeys(balance_get(guild_id, user_id))}**"
+            ),
+            color=discord.Color.from_rgb(120, 120, 130),
+        )
+    else:
+        fine = random.randint(ROBBERY_FINE_MIN, ROBBERY_FINE_MAX)
+        new_balance = balance_add(guild_id, user_id, -fine, allow_negative=True)
+        phrase = random.choice(ROBBERY_FINE_PHRASES)
+        embed = discord.Embed(
+            title="🚔 Ограбление сорвалось — штраф!",
+            description=(
+                f"{phrase}\n"
+                f"💸 Штраф: **−{format_monkeys(fine)}**\n"
+                f"🐵 Баланс: **{format_monkeys(new_balance)}**"
+            ),
+            color=discord.Color.from_rgb(220, 70, 70),
+        )
+    attach_image(embed, "ograblenie")
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="ограбление", description="Ограбить банк: 2500–10000 обезьянок или штраф")
+async def ograblenie_cmd(ctx: commands.Context) -> None:
+    await say_robbery(ctx)
+
+
+@bot.hybrid_command(name="граба", description="Ограбить банк: 2500–10000 обезьянок или штраф")
+async def graba_cmd(ctx: commands.Context) -> None:
+    await say_robbery(ctx)
+
+
+IQ_MAX = 300
+IQ_PHRASES: tuple[tuple[int, int, tuple[str, ...]], ...] = (
+    (0, 30, (
+        "мозг не найден, но самооценка на месте.",
+        "умнее табуретки, но табуретка хотя бы не хвастается.",
+        "обезьянки смотрят на тебя как на старшего.",
+        "живое доказательство, что думать необязательно.",
+        "в голове только эхо и лёгкая музыка.",
+        "банан и тот задумался бы, а ты — нет.",
+        "если бы глупость была талантом, ты был бы гением.",
+        "мозг подключён, но розетка не работает.",
+        "твои мысли стучатся в открытую дверь и всё равно не заходят.",
+        "улитка на твоём фоне — интеллектуал.",
+    )),
+    (31, 60, (
+        "почти плинтус, но с амбициями.",
+        "думать для тебя — как бегать в мешке: весело, но бессмысленно.",
+        "в голове каша, но без крупы.",
+        "хомячок передаёт привет и говорит, что ты справляешься не хуже.",
+        "букварь пройден, но буквы запомнились не все.",
+        "умеешь задумываться, но не умеешь додумывать.",
+        "мысли надуваются и улетают.",
+        "один носок умнее тебя, потому что хотя бы знает, где его пара.",
+        "стая приняла тебя за своего и гордится.",
+        "собираешь пазл из двух деталей, но и тут нужна подсказка.",
+    )),
+    (61, 90, (
+        "ниже среднего, но обаянием берёшь.",
+        "соображаешь медленно, зато почти всегда не в тему.",
+        "оценки в школе были «удовлетворительно», и это максимум.",
+        "хватает на то, чтобы заказать пиццу, и на то, чтобы её найти.",
+        "половина мозга работает, вторая половина — в отпуске.",
+        "ты не глупый, ты просто думаешь вслух и не туда.",
+        "смартфон умнее, но он хотя бы заряжается.",
+        "мысль приходит вовремя, но обычно не к тебе.",
+        "ум на уровне «додумался сесть на стул».",
+        "ты попал в точку, но мимо вопроса.",
+    )),
+    (91, 120, (
+        "средний IQ: ни гений, ни бревно.",
+        "умеешь думать, но предпочитаешь не напрягаться.",
+        "хватает на простые вопросы и сложные бутерброды.",
+        "знаешь, что такое логика, но применяешь её только в спорах.",
+        "троечник с амбициями.",
+        "иногда ты такой умный, что сам себя не понимаешь.",
+        "считать сдачу умеешь — уже плюс.",
+        "мысли есть, но они под грифом «секретно» даже для тебя.",
+        "инструкцию читаешь, когда уже сломал.",
+        "иногда попадаешь в цель — обычно в свою ногу.",
+    )),
+    (121, 150, (
+        "нормальный IQ: с тобой можно поговорить и не уснуть.",
+        "мозг работает, но иногда буксует.",
+        "читал книги, но картинки запомнились лучше.",
+        "умеешь поддержать разговор, если он о еде.",
+        "планы строишь, но потом забываешь, зачем.",
+        "собираешь пазлы без инструкции — иногда даже правильно.",
+        "идеи приходят, но обычно после дедлайна.",
+        "найдёшь выход, но сначала проверишь все тупики.",
+        "умный, но ленивый — классика.",
+        "средний ум и золотая середина.",
+    )),
+    (151, 180, (
+        "уважение! Ты умнее половины сервера.",
+        "мозг прокачан, но требует перезагрузки.",
+        "понимаешь слова «анализ» и «синтез», даже если не различаешь их.",
+        "учился, старался, что-то даже осталось.",
+        "можешь объяснить сложное простыми словами.",
+        "пазл собираешь, даже если детали от другой картинки.",
+        "логика есть, но иногда она спит.",
+        "попадаешь в цель с первого раза — если повезёт.",
+        "идеи есть, и иногда даже дельные.",
+        "замечаешь детали, которые остальные пропускают.",
+    )),
+    (181, 210, (
+        "крепкий ум! С тобой можно и в разведку, и в калькулятор.",
+        "мозг работает как часы, но иногда сбивается.",
+        "ты умнее, чем хочешь казаться.",
+        "уровень «почти отличник».",
+        "можешь вести дискуссию и не запутаться в двух словах.",
+        "собираешь пазлы с закрытыми глазами (почти).",
+        "прогресс налицо: ты понимаешь, что ничего не понимаешь.",
+        "гениальные мысли приходят чаще, чем уходят.",
+        "до гения — как до Луны, но ты уже в ракете.",
+        "меткость мысли — 8 из 10.",
+    )),
+    (211, 240, (
+        "умник на подходе! Ещё немного — и станешь занудой.",
+        "мозг как спортзал: иногда там даже тренируются.",
+        "ты явно выше среднего. Сервер гордится!",
+        "читал «Войну и мир»? Даже если нет — звучит солидно.",
+        "собираешь пазлы с первого раза и ещё учишь других.",
+        "профессор на минималках.",
+        "планируешь на шаг вперёд и не всегда спотыкаешься.",
+        "идеи сыпятся как из рога изобилия.",
+        "топ-1% сервера по версии бота.",
+        "точность мысли — 9 из 10.",
+    )),
+    (241, 270, (
+        "ух ты, умник! Такой IQ даже завидно.",
+        "мозг работает на турбонаддуве.",
+        "видишь дальше остальных — или просто носишь очки.",
+        "профессор на полставки.",
+        "ты выше 90% населения и не стесняешься.",
+        "собираешь пазлы с завязанными глазами.",
+        "идеи приходят пачками, как СМС от банка.",
+        "твой интеллект — оружие массового поражения.",
+        "ты не промахиваешься. Почти.",
+        "мозг на орбите, осталось вернуть на Землю.",
+    )),
+    (271, 300, (
+        "гений! Тебе памятник ставить, только сначала подумай зачем.",
+        "таких мозгов даже у бота нет.",
+        "постиг смысл жизни? Поделись, мы тоже хотим.",
+        "Нобелевка по-твоему ждёт. Осталось придумать за что.",
+        "ты умнее, чем все вместе взятые твои мысли.",
+        "мозг на максималках, осталось только понять, куда летим.",
+        "можешь объяснить, зачем нужна ложка для супа.",
+        "легенда сервера! IQ как у суперкомпьютера.",
+        "поздравляем, ты — исключение из правил!",
+        "король IQ. Мозг заслужил корону.",
+    )),
+)
+
+
+def iq_phrase(iq: int) -> str:
+    for low, high, phrases in IQ_PHRASES:
+        if low <= iq <= high:
+            return random.choice(phrases)
+    return random.choice(IQ_PHRASES[-1][2])
+
+
+async def say_iq(ctx: commands.Context) -> None:
+    iq = random.randint(0, IQ_MAX)
+    phrase = iq_phrase(iq)
+    await ctx.reply(
+        f"🧠 Ваш IQ - {iq} — {phrase}",
+        embed=image_embed("iq"),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.hybrid_command(name="iq", description="Узнать свой IQ от 0 до 300")
+async def iq_cmd(ctx: commands.Context) -> None:
+    await say_iq(ctx)
+
+
+BURP_MESSAGES: tuple[str, ...] = (
+    "💨 Тихонько икнул-рыгнул — даже муха не заметила.",
+    "💨 Слабый рыг на полшишки — соседи не оценили.",
+    "💨 Рыгнул так, что задрожали стёкла в квартире!",
+    "💨 Рыгнул на {sec} секунд подряд — соседи вызвали МЧС.",
+    "💨 Рыгнул с подливой — на футболке осталось пятно.",
+    "💨 Рыгнул так, что люстра качнулась.",
+    "💨 Абсурдно жёсткий рыг на {sec} секунд — сам испугался!",
+    "💨 Рыгнул с подливой и запахом пельменей.",
+    "💨 Рыгнул — и эхо разнеслось по всему подъезду.",
+    "💨 Рыгнул абсурдно громко, аж уши заложило.",
+    "💨 Рыгнул на {sec} секунд — бабушки у подъезда перекрестились.",
+    "💨 Рыгнул с подливой — штаны не выдержали.",
+    "💨 Пустой рыг — только воздух вышел.",
+    "💨 Рыгнул так, что соседи постучали по батареям.",
+    "💨 Рыгнул на {sec} секунд с подвыванием.",
+    "💨 Издал звук, похожий на трубу, — это был рыг.",
+    "💨 Рыгнул так, что кот уехал в другой город.",
+    "💨 Твой рыг на {sec} секунд попал в Книгу рекордов!",
+    "💨 Рыгнул с подливой — теперь все знают, что ты ел.",
+    "💨 Рыгнул и сам себе поаплодировал.",
+    "💨 Мощный рыг с подливой — держись подальше от экрана.",
+    "💨 Рыгнул один раз, а звук как у трёх.",
+)
+BURP_COLOR = discord.Color.from_rgb(140, 200, 80)
+
+
+def format_burp_phrase(phrase: str) -> str:
+    if "{sec}" in phrase:
+        return phrase.format(sec=random.randint(3, 12))
+    return phrase
+
+
+async def say_burp(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    phrase = format_burp_phrase(random.choice(BURP_MESSAGES))
+    total = progress_add(ctx.guild.id, ctx.author.id, "burp", 1)
+    text = f"{phrase}\n💨 Всего рыгов: **{total}**"
+    await ctx.reply(text, embed=image_embed("ryg"), allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="рыгнуть", description="Рыгнуть и добавить в прогресс")
+async def rygnut_cmd(ctx: commands.Context) -> None:
+    await say_burp(ctx)
+
+
+@bot.hybrid_command(name="рыг", description="Рыгнуть и добавить в прогресс")
+async def ryg_cmd(ctx: commands.Context) -> None:
+    await say_burp(ctx)
+
+
+@bot.hybrid_command(name="рыгать", description="Рыгнуть и добавить в прогресс")
+async def rygat_cmd(ctx: commands.Context) -> None:
+    await say_burp(ctx)
+
+
+def burp_top(guild_id: int, limit: int = 5) -> list[tuple[int, int]]:
+    users = PROGRESS.get(str(guild_id), {})
+    rows: list[tuple[int, int]] = []
+    for uid_raw, entry in users.items():
+        if not isinstance(entry, dict):
+            continue
+        uid = _to_int(uid_raw)
+        count = _to_int(entry.get("burp")) or 0
+        if uid is not None and count > 0:
+            rows.append((uid, count))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return rows[:limit]
+
+
+def build_burptop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]]) -> discord.Embed:
+    embed = discord.Embed(title="💨 Топ-5 — рыгачи", color=BURP_COLOR)
+    medals = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣")
+    lines: list[str] = []
+    for index, (user_id, count) in enumerate(rows[:5]):
+        member = guild.get_member(user_id) if guild is not None else None
+        if member is not None:
+            name = getattr(member, "display_name", None) or member.name
+        else:
+            name = f"участник {user_id}"
+        safe_name = discord.utils.escape_markdown(name)[:32]
+        lines.append(f"{medals[index]} **{safe_name}** — {count} раз")
+    embed.description = "\n".join(lines)
+    embed.set_footer(text=f"Всего рыгавших: {len(burp_top(guild.id, 100000)) if guild else 0}")
+    attach_image(embed, "topryg")
+    return embed
+
+
+async def say_burp_top(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = burp_top(ctx.guild.id, 5)
+    embed = build_burptop_embed(ctx.guild, rows)
+    if not rows:
+        embed.description = "Пока никто не рыгал — начни с `!рыгнуть`!"
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="топрыгачей", description="Топ-5 по рыганию")
+async def toprygachey_cmd(ctx: commands.Context) -> None:
+    await say_burp_top(ctx)
+
+
+@bot.hybrid_command(name="топрыгунов", description="Топ-5 по рыганию")
+async def toprygunov_cmd(ctx: commands.Context) -> None:
+    await say_burp_top(ctx)
+
+
+@bot.hybrid_command(name="топрыгал", description="Топ-5 по рыганию")
+async def toprygal_cmd(ctx: commands.Context) -> None:
+    await say_burp_top(ctx)
+
+
+@bot.hybrid_command(name="топрыг", description="Топ-5 по рыганию")
+async def topryg_cmd(ctx: commands.Context) -> None:
+    await say_burp_top(ctx)
+
+
+FART_MESSAGES: tuple[str, ...] = (
+    "💨 Тихо пискнул — как мышка.",
+    "💨 Пустил шального пердуна.",
+    "💨 Перданул так, что стул зашатался.",
+    "💨 Пук с подливой — беги за новыми трусами!",
+    "💨 Перданул на {sec} секунд — соседи постучали по батареям!",
+    "💨 Такой пук, что люстра качнулась.",
+    "💨 Пукал на {sec} секунд без остановки — кот уехал в другой город.",
+    "💨 Перданул с подливой и запахом тухлых яиц.",
+    "💨 Громкий пук разнёсся по всей квартире.",
+    "💨 Легкий ветерок, почти романтика.",
+    "💨 Пукнул на {sec} секунд — новый рекорд сервера!",
+    "💨 Перданул так, что сработала сигнализация.",
+    "💨 Пустой пук — только шум, никакого эффекта.",
+    "💨 Перданул с подливой, теперь в чате пахнет.",
+    "💨 Ты пукнул на {sec} секунд, аж сам удивился.",
+    "💨 Пердёж был такой, что в соседнем доме лампочка мигнула.",
+    "💨 Тихо пукнул в общественном транспорте — классика.",
+    "💨 Пук на {sec} секунд, и в комнате стало душно.",
+    "💨 Перданул знатно — все обернулись.",
+    "💨 Слабый пук, но с душой.",
+    "💨 Пукнул так, что собака залаяла.",
+    "💨 Перданул один раз, а звук как у трёх.",
+    "💨 Пук с подливой — держись подальше от экрана.",
+    "💨 Ты пустил газ на {sec} секунд — проветривание обязательно!",
+)
+FART_COLOR = discord.Color.from_rgb(180, 140, 80)
+
+
+def format_fart_phrase(phrase: str) -> str:
+    if "{sec}" in phrase:
+        return phrase.format(sec=random.randint(3, 12))
+    return phrase
+
+
+async def say_fart(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    phrase = format_fart_phrase(random.choice(FART_MESSAGES))
+    total = progress_add(ctx.guild.id, ctx.author.id, "fart", 1)
+    text = f"{phrase}\n💨 Всего пуков: **{total}**"
+    await ctx.reply(text, embed=image_embed("puk"), allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="пук", description="Пукнуть и добавить в прогресс")
+async def puk_cmd(ctx: commands.Context) -> None:
+    await say_fart(ctx)
+
+
+@bot.hybrid_command(name="пукнуть", description="Пукнуть и добавить в прогресс")
+async def puknut_cmd(ctx: commands.Context) -> None:
+    await say_fart(ctx)
+
+
+@bot.hybrid_command(name="пукать", description="Пукнуть и добавить в прогресс")
+async def pukat_cmd(ctx: commands.Context) -> None:
+    await say_fart(ctx)
+
+
+@bot.hybrid_command(name="пуки", description="Пукнуть и добавить в прогресс")
+async def puki_cmd(ctx: commands.Context) -> None:
+    await say_fart(ctx)
+
+
+@bot.hybrid_command(name="пердануть", description="Пукнуть и добавить в прогресс")
+async def perdanut_cmd(ctx: commands.Context) -> None:
+    await say_fart(ctx)
+
+
+@bot.hybrid_command(name="пёрнуть", description="Пукнуть и добавить в прогресс")
+async def pyornut_cmd(ctx: commands.Context) -> None:
+    await say_fart(ctx)
+
+
+@bot.hybrid_command(name="пернуть", description="Пукнуть и добавить в прогресс")
+async def pernut_cmd(ctx: commands.Context) -> None:
+    await say_fart(ctx)
+
+
+def fart_top(guild_id: int, limit: int = 5) -> list[tuple[int, int]]:
+    users = PROGRESS.get(str(guild_id), {})
+    rows: list[tuple[int, int]] = []
+    for uid_raw, entry in users.items():
+        if not isinstance(entry, dict):
+            continue
+        uid = _to_int(uid_raw)
+        count = _to_int(entry.get("fart")) or 0
+        if uid is not None and count > 0:
+            rows.append((uid, count))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return rows[:limit]
+
+
+def build_farttop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]]) -> discord.Embed:
+    embed = discord.Embed(title="💨 Топ-5 — пердуны", color=FART_COLOR)
+    medals = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣")
+    lines: list[str] = []
+    for index, (user_id, count) in enumerate(rows[:5]):
+        member = guild.get_member(user_id) if guild is not None else None
+        if member is not None:
+            name = getattr(member, "display_name", None) or member.name
+        else:
+            name = f"участник {user_id}"
+        safe_name = discord.utils.escape_markdown(name)[:32]
+        lines.append(f"{medals[index]} **{safe_name}** — {count} раз")
+    embed.description = "\n".join(lines)
+    embed.set_footer(text=f"Всего пукавших: {len(fart_top(guild.id, 100000)) if guild else 0}")
+    attach_image(embed, "toppuk")
+    return embed
+
+
+async def say_fart_top(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = fart_top(ctx.guild.id, 5)
+    embed = build_farttop_embed(ctx.guild, rows)
+    if not rows:
+        embed.description = "Пока никто не пукал — начни с `!пук`!"
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="топпердунов", description="Топ-5 по пукам")
+async def topperdunov_cmd(ctx: commands.Context) -> None:
+    await say_fart_top(ctx)
+
+
+@bot.hybrid_command(name="топпукальщиков", description="Топ-5 по пукам")
+async def toppukalshchikov_cmd(ctx: commands.Context) -> None:
+    await say_fart_top(ctx)
+
+
+@bot.hybrid_command(name="топпуканов", description="Топ-5 по пукам")
+async def toppukanov_cmd(ctx: commands.Context) -> None:
+    await say_fart_top(ctx)
+
+
+@bot.hybrid_command(name="топпуков", description="Топ-5 по пукам")
+async def toppukov_cmd(ctx: commands.Context) -> None:
+    await say_fart_top(ctx)
+
+
+@bot.hybrid_command(name="топпердуняр", description="Топ-5 по пукам")
+async def topperdunyar_cmd(ctx: commands.Context) -> None:
+    await say_fart_top(ctx)
+
+
+@bot.hybrid_command(name="топпердунщиков", description="Топ-5 по пукам")
+async def topperdunshchikov_cmd(ctx: commands.Context) -> None:
+    await say_fart_top(ctx)
 
 
 @bot.event
