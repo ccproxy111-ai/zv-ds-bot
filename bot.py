@@ -301,6 +301,7 @@ def guild_config(guild_id: int) -> dict[str, Any]:
 
 
 MAX_BOOST_STARS = 5
+MAX_LOVUN_STARS = 2
 
 TRASH_MIN_GRAMS = 100
 TRASH_MAX_GRAMS = 5000
@@ -333,6 +334,15 @@ BOOST_ITEMS: tuple[dict[str, Any], ...] = (
 )
 BOOST_IDS: tuple[str, ...] = tuple(item["id"] for item in BOOST_ITEMS)
 BOOST_BY_ID: dict[str, dict[str, Any]] = {item["id"]: item for item in BOOST_ITEMS}
+
+RIGHT_ITEMS: tuple[dict[str, Any], ...] = (
+    {"id": "slowmode", "name": "Защита от медленного режима", "emoji": "🛡️", "image": "right_slowmode",
+     "price": 7777, "desc": "Убирает медленный режим у человека — можно писать без задержки."},
+    {"id": "private_1", "name": "Доступ в голосовой канал «Приват - 1»", "emoji": "🔑", "image": "right_private1",
+     "price": 33333, "desc": ""},
+)
+RIGHT_IDS: tuple[str, ...] = tuple(item["id"] for item in RIGHT_ITEMS)
+RIGHT_BY_ID: dict[str, dict[str, Any]] = {item["id"]: item for item in RIGHT_ITEMS}
 
 BALANCES: dict[str, dict[str, int]] = {}
 BALANCES_SHA: str | None = None
@@ -558,20 +568,27 @@ PROGRESS_DIRTY = False
 PROGRESS_VERSION = 0
 PROGRESS_LOADED = not REMOTE
 
-PROGRESS_INT_KEYS: tuple[str, ...] = ("work_quota", "poop", "bank", "jerk", "pee", "burp", "fart", "trash")
+WORK_LEVEL_MAX = 5
+WORK_LEVEL_QUOTA: dict[int, int] = {1: 30, 2: 40, 3: 50, 4: 75, 5: 100}
+WORK_LEVEL_MULT: dict[int, int] = {1: 1, 2: 2, 3: 5, 4: 10, 5: 30}
+
+PROGRESS_INT_KEYS: tuple[str, ...] = ("work_quota", "work_level", "poop", "bank", "jerk", "pee", "burp", "fart", "trash")
 
 
 def _empty_progress_entry() -> dict[str, Any]:
     return {
-        "work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0, "trash": 0,
-        "catchers": [], "boosts": {}, "catcher_pending": 0.0, "catcher_last": 0.0, "catcher_total": 0,
+        "work_quota": 0, "work_level": 1, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0, "trash": 0,
+        "catchers": [], "lovun_stars": {}, "boosts": {}, "rights": [],
+        "catcher_pending": 0.0, "catcher_last": 0.0, "catcher_total": 0,
     }
 
 
 def _progress_entry_empty(entry: dict[str, Any]) -> bool:
-    if any(int(entry.get(key, 0) or 0) > 0 for key in PROGRESS_INT_KEYS):
+    if any(key != "work_level" and int(entry.get(key, 0) or 0) > 0 for key in PROGRESS_INT_KEYS):
         return False
-    if entry.get("catchers") or entry.get("boosts"):
+    if int(entry.get("work_level", 1) or 1) > 1:
+        return False
+    if entry.get("catchers") or entry.get("lovun_stars") or entry.get("boosts") or entry.get("rights"):
         return False
     if int(entry.get("catcher_total", 0) or 0) > 0:
         return False
@@ -592,12 +609,26 @@ def normalize_progress(raw: Any) -> dict[str, dict[str, dict[str, Any]]]:
             if not isinstance(entry, dict):
                 continue
             item: dict[str, Any] = {key: max(0, _to_int(entry.get(key)) or 0) for key in PROGRESS_INT_KEYS}
+            item["work_level"] = max(1, min(WORK_LEVEL_MAX, _to_int(entry.get("work_level")) or 1))
             catchers_raw = entry.get("catchers")
             catchers: list[str] = []
             if isinstance(catchers_raw, list):
                 for cid in catchers_raw:
                     if isinstance(cid, str) and cid in LOVUN_BY_ID and cid not in catchers:
                         catchers.append(cid)
+            lovun_stars: dict[str, int] = {}
+            stars_raw = entry.get("lovun_stars")
+            for cid in catchers:
+                level = 1
+                if isinstance(stars_raw, dict):
+                    level = _to_int(stars_raw.get(cid)) or 1
+                lovun_stars[cid] = max(1, min(MAX_LOVUN_STARS, level))
+            rights: list[str] = []
+            rights_raw = entry.get("rights")
+            if isinstance(rights_raw, list):
+                for rid in rights_raw:
+                    if isinstance(rid, str) and rid in RIGHT_BY_ID and rid not in rights:
+                        rights.append(rid)
             boosts_raw = entry.get("boosts")
             boosts: dict[str, int] = {}
             if isinstance(boosts_raw, dict):
@@ -620,7 +651,9 @@ def normalize_progress(raw: Any) -> dict[str, dict[str, dict[str, Any]]]:
                 last = 0.0
             total = max(0, _to_int(entry.get("catcher_total")) or 0)
             item["catchers"] = catchers
+            item["lovun_stars"] = lovun_stars
             item["boosts"] = boosts
+            item["rights"] = rights
             item["catcher_pending"] = round(pending, 6)
             item["catcher_last"] = last
             item["catcher_total"] = total
@@ -669,9 +702,14 @@ def _progress_ensure(guild_id: int, user_id: int) -> dict[str, Any]:
         entry = _empty_progress_entry()
         users[uid] = entry
     for key in PROGRESS_INT_KEYS:
-        entry.setdefault(key, 0)
+        if key == "work_level":
+            entry["work_level"] = max(1, min(WORK_LEVEL_MAX, _to_int(entry.get(key)) or 1))
+        else:
+            entry[key] = max(0, _to_int(entry.get(key)) or 0)
     entry.setdefault("catchers", [])
+    entry.setdefault("lovun_stars", {})
     entry.setdefault("boosts", {})
+    entry.setdefault("rights", [])
     entry.setdefault("catcher_pending", 0.0)
     entry.setdefault("catcher_last", 0.0)
     entry.setdefault("catcher_total", 0)
@@ -691,9 +729,14 @@ def progress_get(guild_id: int, user_id: int) -> dict[str, Any]:
     entry = PROGRESS.get(str(guild_id), {}).get(str(user_id))
     if isinstance(entry, dict):
         for key in PROGRESS_INT_KEYS:
-            entry.setdefault(key, 0)
+            if key == "work_level":
+                entry["work_level"] = max(1, min(WORK_LEVEL_MAX, _to_int(entry.get(key)) or 1))
+            else:
+                entry.setdefault(key, 0)
         entry.setdefault("catchers", [])
+        entry.setdefault("lovun_stars", {})
         entry.setdefault("boosts", {})
+        entry.setdefault("rights", [])
         entry.setdefault("catcher_pending", 0.0)
         entry.setdefault("catcher_last", 0.0)
         entry.setdefault("catcher_total", 0)
@@ -1019,6 +1062,24 @@ class AutoModBot(commands.Bot):
         except Exception:
             log.exception("Не удалось синхронизировать команды для сервера %s", guild.id)
         self.last_state_core = None
+
+    async def on_guild_channel_create(self, channel: Any) -> None:
+        """Новый текстовый канал — сразу выдаём в нём обход медленного режима тем, кто купил право."""
+        if not _is_text_like_channel(channel):
+            return
+        guild = getattr(channel, "guild", None)
+        if guild is None:
+            return
+        for uid_raw, entry in list((PROGRESS.get(str(guild.id)) or {}).items()):
+            if not isinstance(entry, dict) or "slowmode" not in (entry.get("rights") or []):
+                continue
+            member = guild.get_member(_to_int(uid_raw) or 0)
+            if member is None:
+                continue
+            try:
+                await channel.set_permissions(member, manage_messages=True, reason="Право: Защита от медленного режима")
+            except (discord.Forbidden, discord.HTTPException):
+                log.exception("Не удалось выдать право «Защита от медленного режима» в новом канале %s", getattr(channel, "id", "?"))
 
     async def close(self) -> None:
         try:
@@ -2377,7 +2438,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("вероятность", "", "📊", "вероятность фразы"),
     ("баланс", "бал", "🐵", "баланс обезьянок"),
     ("кредит", "", "🎁", "получить 10–100 обезьянок"),
-    ("работа", "работать", "💼", "заработать 100–500 обезьянок и квоту"),
+    ("работа", "работать", "💼", "заработать обезьянок — зарплата растёт с уровнем работы"),
     ("казино", "каз, деп", "🎰", "ставка: удвоить или проиграть"),
     ("балтоп", "баланстоп", "🏆", "топ-5 по обезьянкам"),
     ("кража", "украсть", "🥷", "украсть обезьянок у участника"),
@@ -2400,8 +2461,8 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("топпердунов", "топпукальщиков, топпуканов, топпуков, топпердуняр, топпердунщиков", "💨", "топ-5 по пукам"),
     ("собрать", "", "🗑️", "собрать мусор (выбор: мусор)"),
     ("мусор", "", "🗑️", "показать мусор и продать его"),
-    ("магазин", "шоп, магаз", "🛒", "магазин: ловуны и бусты"),
-    ("ловун", "", "🐾", "ловуны: доход и собрать обезьянок"),
+    ("магазин", "шоп, магаз", "🛒", "магазин: ловуны, бусты и права"),
+    ("ловун", "", "🐾", "ловуны: доход, улучшение и сбор обезьянок"),
     ("бусты", "", "⭐", "твои активные бусты и их статы"),
     ("команды", "", "📖", "список команд"),
 )
@@ -2421,8 +2482,8 @@ HELP_PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("🗑️ Мусор",
      "Собирай мусор и сдавай его на обезьянок: 100 г = 10 обезьянок.",
      ("собрать", "мусор")),
-    ("🛒 Магазин, ловуны и бусты",
-     "Ловуны приносят обезьянок каждый час, бусты усиливают тебя.",
+    ("🛒 Магазин, ловуны, бусты и права",
+     "Ловуны приносят обезьянок каждый час, бусты усиливают тебя, права дают личные привилегии.",
      ("магазин", "ловун", "бусты")),
     ("💩 Какашки и 💦 дрочка",
      "Большие дела и громкие результаты.",
@@ -2743,22 +2804,51 @@ WORK_MESSAGES: tuple[str, ...] = (
 )
 
 
+def work_level_of(entry: dict[str, Any]) -> int:
+    return max(1, min(WORK_LEVEL_MAX, _to_int(entry.get("work_level")) or 1))
+
+
+def work_multiplier(level: int) -> int:
+    return int(WORK_LEVEL_MULT.get(max(1, min(WORK_LEVEL_MAX, int(level))), 1))
+
+
+def work_quota_max(level: int) -> int:
+    return int(WORK_LEVEL_QUOTA.get(max(1, min(WORK_LEVEL_MAX, int(level))), WORK_LEVEL_QUOTA[WORK_LEVEL_MAX]))
+
+
 async def say_work(ctx: commands.Context) -> None:
     if ctx.guild is None:
         await ctx.reply("Эта команда работает только на сервере.")
         return
-    earned = random.randint(WORK_MIN, WORK_MAX)
+    entry = progress_get(ctx.guild.id, ctx.author.id)
+    level = work_level_of(entry)
+    mult = work_multiplier(level)
+    quota_max = work_quota_max(level)
+    earned = random.randint(WORK_MIN, WORK_MAX) * mult
     line = random.choice(WORK_MESSAGES).format(n=random.randint(1, 25), m=format_monkeys(earned))
-    quota = progress_get(ctx.guild.id, ctx.author.id).get("work_quota", 0) + 1
-    if quota >= WORK_QUOTA_MAX:
+    quota = int(entry.get("work_quota", 0) or 0) + 1
+    if quota >= quota_max:
         bonus = random.randint(WORK_BONUS_MIN, WORK_BONUS_MAX)
+        new_level = min(WORK_LEVEL_MAX, level + 1)
         total = balance_add(ctx.guild.id, ctx.author.id, earned + bonus)
+        progress_set(ctx.guild.id, ctx.author.id, "work_level", new_level)
         progress_set(ctx.guild.id, ctx.author.id, "work_quota", 0)
+        if new_level > level:
+            new_mult = work_multiplier(new_level)
+            level_line = (
+                f"⬆️ Уровень работы повышен: **{level} → {new_level}** — "
+                f"выплата за смену теперь **×{new_mult}**!"
+            )
+            next_max = work_quota_max(new_level)
+        else:
+            level_line = f"🏆 Уровень работы: **{WORK_LEVEL_MAX}** (максимум) — выплата **×{mult}**"
+            next_max = quota_max
         text = (
             f"{line}\n"
-            f"🎉 Премия за 30 смен! Тебе начислено ещё **{format_monkeys(bonus)}**\n"
+            f"🎉 Премия за {quota_max} смен! Тебе начислено ещё **{format_monkeys(bonus)}**\n"
+            f"{level_line}\n"
             f"🐵 Баланс: **{format_monkeys(total)}**\n"
-            f"📈 До премии (0)/{WORK_QUOTA_MAX}"
+            f"📈 До премии (0)/{next_max}"
         )
     else:
         total = balance_add(ctx.guild.id, ctx.author.id, earned)
@@ -2766,17 +2856,18 @@ async def say_work(ctx: commands.Context) -> None:
         text = (
             f"{line}\n"
             f"🐵 Баланс: **{format_monkeys(total)}**\n"
-            f"📈 До премии ({quota})/{WORK_QUOTA_MAX}"
+            f"💼 Уровень работы: {level} (выплата ×{mult})\n"
+            f"📈 До премии ({quota})/{quota_max}"
         )
     await ctx.reply(text, embed=image_embed("rabota"), allowed_mentions=discord.AllowedMentions.none())
 
 
-@bot.hybrid_command(name="работа", description="Заработать от 100 до 500 обезьянок")
+@bot.hybrid_command(name="работа", description="Заработать обезьянок — зарплата растёт с уровнем работы")
 async def rabota(ctx: commands.Context) -> None:
     await say_work(ctx)
 
 
-@bot.hybrid_command(name="работать", description="Заработать от 100 до 500 обезьянок")
+@bot.hybrid_command(name="работать", description="Заработать обезьянок — зарплата растёт с уровнем работы")
 async def rabotat(ctx: commands.Context) -> None:
     await say_work(ctx)
 
@@ -3432,10 +3523,10 @@ async def musor_cmd(ctx: commands.Context, action: str = "", amount: str = "") -
     await say_trash(ctx, action, amount)
 
 
-# ===================== МАГАЗИН: ЛОВУНЫ И БУСТЫ =====================
+# ===================== МАГАЗИН: ЛОВУНЫ, БУСТЫ И ПРАВА =====================
 
-SHOP_CATEGORIES = ("lovuny", "boosts")
-SHOP_CAT_TITLES = {"lovuny": "🐾 Ловуны", "boosts": "⭐ Бусты"}
+SHOP_CATEGORIES = ("lovuny", "boosts", "rights")
+SHOP_CAT_TITLES = {"lovuny": "🐾 Ловуны", "boosts": "⭐ Бусты", "rights": "🛡️ Права"}
 
 
 def format_price(amount: int) -> str:
@@ -3472,9 +3563,35 @@ def boost_upgrade_price(item: dict[str, Any], level: int) -> int:
     return int(item["upgrade_base"]) + max(0, level - 1) * int(item["upgrade_step"])
 
 
+def lovun_stars(level: int) -> str:
+    level = max(0, min(MAX_LOVUN_STARS, int(level)))
+    return "⭐" * level + "☆" * (MAX_LOVUN_STARS - level)
+
+
+def lovun_income(item: dict[str, Any], stars: int = 1) -> int:
+    return int(item["rate"]) * (2 if int(stars) >= MAX_LOVUN_STARS else 1)
+
+
+def lovun_upgrade_price(item: dict[str, Any]) -> int:
+    return int(item["price"]) // 2
+
+
+def lovun_star_level(entry: dict[str, Any], lovun_id: str) -> int:
+    stars = entry.get("lovun_stars") or {}
+    return max(1, min(MAX_LOVUN_STARS, _to_int(stars.get(lovun_id)) or 1))
+
+
 def catcher_rate(entry: dict[str, Any]) -> int:
     owned = entry.get("catchers") or []
-    return sum(int(LOVUN_BY_ID[cid]["rate"]) for cid in owned if cid in LOVUN_BY_ID)
+    stars = entry.get("lovun_stars") or {}
+    total = 0
+    for cid in owned:
+        item = LOVUN_BY_ID.get(cid)
+        if item is None:
+            continue
+        level = max(1, min(MAX_LOVUN_STARS, _to_int(stars.get(cid)) or 1))
+        total += lovun_income(item, level)
+    return total
 
 
 def catcher_accrue(guild_id: int, user_id: int, now: float | None = None) -> dict[str, Any]:
@@ -3502,7 +3619,7 @@ def buy_lovun(guild_id: int, user_id: int, lovun_id: str) -> tuple[bool, str]:
     catcher_accrue(guild_id, user_id)
     entry = _progress_ensure(guild_id, user_id)
     if lovun_id in (entry.get("catchers") or []):
-        return False, f"{item['emoji']} **{item['name']}** уже куплен."
+        return False, f"{item['emoji']} **{item['name']}** уже куплен — его можно улучшить в магазине."
     price = int(item["price"])
     balance = balance_get(guild_id, user_id)
     if balance < price:
@@ -3512,13 +3629,56 @@ def buy_lovun(guild_id: int, user_id: int, lovun_id: str) -> tuple[bool, str]:
         )
     balance_add(guild_id, user_id, -price)
     entry["catchers"].append(lovun_id)
+    entry.setdefault("lovun_stars", {})[lovun_id] = 1
     if not entry.get("catcher_last"):
         entry["catcher_last"] = time.time()
     mark_progress_dirty()
     return True, (
-        f"✅ Куплен ловун **{item['name']}** — приносит **{format_monkeys(int(item['rate']))} в час**! "
+        f"✅ Куплен ловун **{item['name']}** — {lovun_stars(1)} (1/{MAX_LOVUN_STARS}), "
+        f"приносит **{format_monkeys(int(item['rate']))} в час**! "
+        f"Улучшение до {lovun_stars(MAX_LOVUN_STARS)} стоит **{format_monkeys(lovun_upgrade_price(item))}** — доход вырастет в 2 раза. "
         f"Суммарный доход: **{format_monkeys(catcher_rate(entry))} в час**."
     )
+
+
+def upgrade_lovun(guild_id: int, user_id: int, lovun_id: str) -> tuple[bool, str]:
+    item = LOVUN_BY_ID.get(lovun_id)
+    if item is None:
+        return False, "Такого ловуна нет."
+    catcher_accrue(guild_id, user_id)
+    entry = _progress_ensure(guild_id, user_id)
+    if lovun_id not in (entry.get("catchers") or []):
+        return False, f"Сначала купи ловуна {item['emoji']} **{item['name']}**."
+    stars = entry.setdefault("lovun_stars", {})
+    level = max(1, min(MAX_LOVUN_STARS, _to_int(stars.get(lovun_id)) or 1))
+    if level >= MAX_LOVUN_STARS:
+        return False, (
+            f"{item['emoji']} **{item['name']}** уже улучшен до максимума "
+            f"{lovun_stars(MAX_LOVUN_STARS)} ({MAX_LOVUN_STARS}/{MAX_LOVUN_STARS})."
+        )
+    price = lovun_upgrade_price(item)
+    balance = balance_get(guild_id, user_id)
+    if balance < price:
+        return False, (
+            f"🐵 Недостаточно обезьянок: нужно **{format_monkeys(price)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    balance_add(guild_id, user_id, -price)
+    stars[lovun_id] = MAX_LOVUN_STARS
+    mark_progress_dirty()
+    return True, (
+        f"✅ Улучшен ловун {item['emoji']} **{item['name']}** — {lovun_stars(MAX_LOVUN_STARS)} "
+        f"({MAX_LOVUN_STARS}/{MAX_LOVUN_STARS}), доход вырос в 2 раза: "
+        f"**{format_monkeys(lovun_income(item, MAX_LOVUN_STARS))} в час**! "
+        f"Суммарный доход: **{format_monkeys(catcher_rate(entry))} в час**."
+    )
+
+
+def buy_or_upgrade_lovun(guild_id: int, user_id: int, lovun_id: str) -> tuple[bool, str]:
+    entry = progress_get(guild_id, user_id)
+    if lovun_id in (entry.get("catchers") or []):
+        return upgrade_lovun(guild_id, user_id, lovun_id)
+    return buy_lovun(guild_id, user_id, lovun_id)
 
 
 def buy_or_upgrade_boost(guild_id: int, user_id: int, boost_id: str) -> tuple[bool, str]:
@@ -3553,14 +3713,120 @@ def buy_or_upgrade_boost(guild_id: int, user_id: int, boost_id: str) -> tuple[bo
     )
 
 
+def _norm_channel_name(value: Any) -> str:
+    return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
+
+
+def _is_voice_like_channel(channel: Any) -> bool:
+    if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+        return True
+    return getattr(channel, "type", None) in (discord.ChannelType.voice, discord.ChannelType.stage_voice)
+
+
+def find_private_voice_channel(guild: Any) -> Any:
+    """Ищет голосовой канал «Приват - 1» (в категории «Приватки» или где угодно по названию)."""
+    target = _norm_channel_name("Приват - 1")
+    fallback = None
+    for channel in getattr(guild, "channels", []) or []:
+        if _norm_channel_name(getattr(channel, "name", "")) != target:
+            continue
+        if _is_voice_like_channel(channel):
+            return channel
+        fallback = fallback or channel
+    return fallback
+
+
+def _is_text_like_channel(channel: Any) -> bool:
+    return getattr(channel, "type", None) in (
+        discord.ChannelType.text, discord.ChannelType.news, discord.ChannelType.forum,
+    )
+
+
+async def apply_right(guild: Any, member: Any, right_id: str) -> tuple[bool, str]:
+    """Выдаёт купленное право в Discord. Возвращает (успех, текст ошибки)."""
+    item = RIGHT_BY_ID.get(right_id)
+    if item is None:
+        return False, "Такого права нет."
+    reason = f"Покупка права: {item['name']}"
+    if right_id == "slowmode":
+        channels = [ch for ch in (getattr(guild, "channels", []) or []) if _is_text_like_channel(ch)]
+        if not channels:
+            return False, "На сервере нет текстовых каналов — право выдать некуда. Обезьянки не списаны."
+        applied = 0
+        for channel in channels:
+            try:
+                # «Управление сообщениями» в канале — единственное право Discord, обходящее медленный режим
+                await channel.set_permissions(member, manage_messages=True, reason=reason)
+                applied += 1
+            except (discord.Forbidden, discord.HTTPException):
+                log.exception("Не удалось выдать право «Защита от медленного режима» в канале %s", getattr(channel, "id", "?"))
+        if applied <= 0:
+            return False, "Не удалось выдать право «Защита от медленного режима». Обезьянки не списаны."
+        return True, ""
+    if right_id == "private_1":
+        channel = find_private_voice_channel(guild)
+        if channel is None:
+            return False, "На сервере не найден голосовой канал «Приват - 1». Право не выдано, обезьянки не списаны."
+        try:
+            await channel.set_permissions(member, view_channel=True, connect=True, reason=reason)
+        except (discord.Forbidden, discord.HTTPException):
+            log.exception("Не удалось выдать доступ в голосовой канал «Приват - 1»")
+            return False, "Не удалось выдать доступ в голосовой канал «Приват - 1». Обезьянки не списаны."
+        return True, ""
+    return False, "Это право пока не умеет выдаваться."
+
+
+async def buy_right(guild: Any, member: Any, right_id: str) -> tuple[bool, str]:
+    item = RIGHT_BY_ID.get(right_id)
+    if item is None:
+        return False, "Такого права нет."
+    user_id = int(member.id)
+    guild_id = int(guild.id)
+    entry = _progress_ensure(guild_id, user_id)
+    rights = entry.setdefault("rights", [])
+    if right_id in rights:
+        return False, f"{item['emoji']} **{item['name']}** уже куплено."
+    price = int(item["price"])
+    balance = balance_get(guild_id, user_id)
+    if balance < price:
+        return False, (
+            f"🐵 Недостаточно обезьянок: нужно **{format_monkeys(price)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    ok, error_note = await apply_right(guild, member, right_id)
+    if not ok:
+        return False, error_note
+    balance_add(guild_id, user_id, -price)
+    rights.append(right_id)
+    mark_progress_dirty()
+    if right_id == "slowmode":
+        return True, (
+            f"✅ Куплено право {item['emoji']} **{item['name']}** — медленный режим в чатах "
+            "больше на тебя не действует! 🛡️"
+        )
+    return True, (
+        f"✅ Куплено право {item['emoji']} **{item['name']}** — бот выдал тебе доступ "
+        "в голосовой канал «Приват - 1»! 🔑"
+    )
+
+
 def shop_header_text(guild_id: int, user_id: int, category: str, note: str = "") -> str:
     if category == "lovuny":
         intro = (
             "🐾 **Ловуны** — звери и монстры, которые бегают и раз в час приносят обезьянок.\n"
             "• Покупаются один раз и применяются сразу — накопление начинается с нуля.\n"
             "• Все купленные ловуны **суммируются**: можно собрать сразу всех.\n"
+            "• После покупки у ловуна **1 звезда из 2** ⭐☆ — его можно улучшить до ⭐⭐, и доход ловуна вырастет **в 2 раза**.\n"
+            "• Улучшение стоит **половину** цены ловуна; кнопка улучшения — рядом с товаром.\n"
             "• Чтобы забрать накопленных обезьянок, напиши **`!ловун собрать`**.\n"
             "• Доход и список купленных: **`!ловун доход`**."
+        )
+    elif category == "rights":
+        intro = (
+            "🛡️ **Права** — личные привилегии: бот выдаёт их именно тому, кто купил.\n"
+            "• Право покупается один раз и действует постоянно.\n"
+            "• Действует только на покупателя, другим участникам не выдаётся.\n"
+            "• Купленные права отмечены ниже — ✅ куплено."
         )
     else:
         intro = (
@@ -3593,11 +3859,15 @@ class ShopView(discord.ui.LayoutView):
 
     def _build(self) -> None:
         uid = f"{int(time.time() * 1000) % 10_000_000}{random.randint(1000, 9999)}"
-        accent = discord.Color.gold() if self.category == "lovuny" else discord.Color.blurple()
+        accent = {
+            "lovuny": discord.Color.gold(),
+            "boosts": discord.Color.blurple(),
+            "rights": discord.Color.green(),
+        }.get(self.category, discord.Color.blurple())
         container = discord.ui.Container(accent_colour=accent)
         container.add_item(discord.ui.TextDisplay(shop_header_text(self.guild.id, self.user.id, self.category, self.note)))
         cat_row = discord.ui.ActionRow()
-        for cat_id, label in (("lovuny", "🐾 Ловуны"), ("boosts", "⭐ Бусты")):
+        for cat_id, label in (("lovuny", "🐾 Ловуны"), ("boosts", "⭐ Бусты"), ("rights", "🛡️ Права")):
             cat_button = discord.ui.Button(
                 label=label,
                 style=discord.ButtonStyle.primary if cat_id == self.category else discord.ButtonStyle.secondary,
@@ -3611,35 +3881,80 @@ class ShopView(discord.ui.LayoutView):
             owned = set(entry.get("catchers") or [])
             for item in LOVUN_ITEMS:
                 is_owned = item["id"] in owned
+                stars = lovun_star_level(entry, item["id"]) if is_owned else 0
+                income = lovun_income(item, stars or 1)
                 container.add_item(discord.ui.Section(
                     discord.ui.TextDisplay(
                         f"### {item['emoji']} {item['name']}" + (" — ✅ куплен" if is_owned else "")
                         + f"\n{item['desc']}\n"
-                        f"⏱ Доход: **{format_monkeys(int(item['rate']))} в час**"
+                        f"⏱ Доход: **{format_monkeys(income)} в час**"
+                        + (f" · ⭐ Звёзды: {lovun_stars(stars)} ({stars}/{MAX_LOVUN_STARS})" if is_owned else "")
                     ),
                     accessory=discord.ui.Thumbnail(_image_url(item["image"]), description=item["name"]),
                 ))
-                status = "Куплен ✅" if is_owned else "Не куплен"
-                if is_owned:
-                    buy_button = discord.ui.Button(
-                        label=f"✅ {item['name']} — куплен",
-                        style=discord.ButtonStyle.secondary,
-                        disabled=True,
-                        custom_id=f"shop:{uid}:lovun:{item['id']}",
-                    )
-                else:
+                if not is_owned:
+                    stats_text = f"💰 Цена: **{format_monkeys(int(item['price']))}** · 📦 Статус: Не куплен"
                     buy_button = discord.ui.Button(
                         label=f"🛒 Купить · {format_price(int(item['price']))}",
                         style=discord.ButtonStyle.success,
                         custom_id=f"shop:{uid}:lovun:{item['id']}",
                     )
                     buy_button.callback = self._make_buy("lovun", item["id"])
+                elif stars < MAX_LOVUN_STARS:
+                    upgrade_price = lovun_upgrade_price(item)
+                    stats_text = (
+                        f"⭐ Звёзды: {lovun_stars(stars)} ({stars}/{MAX_LOVUN_STARS}) · "
+                        f"✨ Доход: **{format_monkeys(income)} в час** · "
+                        f"⬆️ Улучшение: **{format_monkeys(upgrade_price)}**"
+                    )
+                    buy_button = discord.ui.Button(
+                        label=f"⬆️ Улучшить · {format_price(upgrade_price)}",
+                        style=discord.ButtonStyle.primary,
+                        custom_id=f"shop:{uid}:lovun:{item['id']}",
+                    )
+                    buy_button.callback = self._make_buy("lovun", item["id"])
+                else:
+                    stats_text = (
+                        f"⭐ Звёзды: {lovun_stars(MAX_LOVUN_STARS)} ({MAX_LOVUN_STARS}/{MAX_LOVUN_STARS}) · "
+                        f"✨ Доход: **{format_monkeys(income)} в час** · 🏆 Максимум"
+                    )
+                    buy_button = discord.ui.Button(
+                        label=f"⭐ {item['name']} — максимум",
+                        style=discord.ButtonStyle.secondary,
+                        disabled=True,
+                        custom_id=f"shop:{uid}:lovun:{item['id']}",
+                    )
+                container.add_item(discord.ui.Section(discord.ui.TextDisplay(stats_text), accessory=buy_button))
+                container.add_item(discord.ui.Separator())
+        elif self.category == "rights":
+            owned_rights = set(entry.get("rights") or [])
+            for item in RIGHT_ITEMS:
+                is_owned = item["id"] in owned_rights
+                desc = f"\n{item['desc']}" if item.get("desc") else ""
                 container.add_item(discord.ui.Section(
                     discord.ui.TextDisplay(
-                        f"💰 Цена: **{format_monkeys(int(item['price']))}** · 📦 Статус: {status}"
+                        f"### {item['emoji']} {item['name']}" + (" — ✅ куплено" if is_owned else "")
+                        + desc
                     ),
-                    accessory=buy_button,
+                    accessory=discord.ui.Thumbnail(_image_url(item["image"]), description=item["name"]),
                 ))
+                if is_owned:
+                    stats_text = f"📦 Статус: Куплено ✅ · 💰 Цена: **{format_monkeys(int(item['price']))}**"
+                    buy_button = discord.ui.Button(
+                        label=f"✅ {item['name']} — куплено",
+                        style=discord.ButtonStyle.secondary,
+                        disabled=True,
+                        custom_id=f"shop:{uid}:right:{item['id']}",
+                    )
+                else:
+                    stats_text = f"💰 Цена: **{format_monkeys(int(item['price']))}** · 📦 Статус: Не куплено"
+                    buy_button = discord.ui.Button(
+                        label=f"🛒 Купить · {format_price(int(item['price']))}",
+                        style=discord.ButtonStyle.success,
+                        custom_id=f"shop:{uid}:right:{item['id']}",
+                    )
+                    buy_button.callback = self._make_buy("right", item["id"])
+                container.add_item(discord.ui.Section(discord.ui.TextDisplay(stats_text), accessory=buy_button))
                 container.add_item(discord.ui.Separator())
         else:
             boosts = entry.get("boosts") or {}
@@ -3692,7 +4007,7 @@ class ShopView(discord.ui.LayoutView):
                 container.add_item(discord.ui.Section(discord.ui.TextDisplay(stats_text), accessory=buy_button))
                 container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.TextDisplay(
-            "-# Кнопка рядом с товаром — купить или прокачать. Открыть магазин заново: `!магазин`."
+            "-# Кнопка рядом с товаром — купить, улучшить или прокачать. Открыть магазин заново: `!магазин`."
         ))
         self.add_item(container)
 
@@ -3722,9 +4037,13 @@ class ShopView(discord.ui.LayoutView):
             if not await self._guard(interaction):
                 return
             if kind == "lovun":
-                ok, note = buy_lovun(self.guild.id, self.user.id, item_id)
-            else:
+                ok, note = buy_or_upgrade_lovun(self.guild.id, self.user.id, item_id)
+            elif kind == "boost":
                 ok, note = buy_or_upgrade_boost(self.guild.id, self.user.id, item_id)
+            else:
+                member = self.guild.get_member(self.user.id) if hasattr(self.guild, "get_member") else None
+                member = member or self.user
+                ok, note = await buy_right(self.guild, member, item_id)
             if not ok:
                 try:
                     await interaction.response.send_message(note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
@@ -3742,7 +4061,12 @@ async def say_shop(ctx: commands.Context, category_raw: str = "") -> None:
         await ctx.reply("Эта команда работает только на сервере.")
         return
     word = str(category_raw or "").strip().casefold()
-    category = "boosts" if word in ("бусты", "буст", "boosts") else "lovuny"
+    if word in ("бусты", "буст", "boosts", "boost"):
+        category = "boosts"
+    elif word in ("права", "право", "прав", "rights", "right"):
+        category = "rights"
+    else:
+        category = "lovuny"
     view = ShopView(ctx.guild, ctx.author, category)
     try:
         message = await ctx.reply(view=view, allowed_mentions=discord.AllowedMentions.none())
@@ -3752,20 +4076,20 @@ async def say_shop(ctx: commands.Context, category_raw: str = "") -> None:
     view.message = message
 
 
-@bot.hybrid_command(name="магазин", description="Магазин: ловуны и бусты")
-@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты")
+@bot.hybrid_command(name="магазин", description="Магазин: ловуны, бусты и права")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права")
 async def magazin_cmd(ctx: commands.Context, *, category: str = "") -> None:
     await say_shop(ctx, category)
 
 
-@bot.hybrid_command(name="шоп", description="Магазин: ловуны и бусты")
-@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты")
+@bot.hybrid_command(name="шоп", description="Магазин: ловуны, бусты и права")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права")
 async def shop_cmd(ctx: commands.Context, *, category: str = "") -> None:
     await say_shop(ctx, category)
 
 
-@bot.hybrid_command(name="магаз", description="Магазин: ловуны и бусты")
-@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты")
+@bot.hybrid_command(name="магаз", description="Магазин: ловуны, бусты и права")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права")
 async def magaz_cmd(ctx: commands.Context, *, category: str = "") -> None:
     await say_shop(ctx, category)
 
@@ -3789,10 +4113,15 @@ def build_lovun_income_embed(guild_id: int, user_id: int) -> discord.Embed:
     if owned:
         lines.append("**Кто куплен:**")
         for item in owned:
-            lines.append(f"{item['emoji']} {item['name']} — +{format_monkeys(int(item['rate']))} в час")
+            stars = lovun_star_level(entry, item["id"])
+            lines.append(
+                f"{item['emoji']} {item['name']} — {lovun_stars(stars)} ({stars}/{MAX_LOVUN_STARS}) — "
+                f"+{format_monkeys(lovun_income(item, stars))} в час"
+            )
     else:
         lines.append("Ловунов пока нет — купи первого в `!магазин` → «🐾 Ловуны».")
     lines.append("")
+    lines.append("Улучшить ловунов до ⭐⭐: `!магазин` → «🐾 Ловуны».")
     lines.append("Забрать накопленное: `!ловун собрать`")
     embed.description = "\n".join(lines)
     return embed
