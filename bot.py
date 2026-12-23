@@ -159,17 +159,17 @@ IMAGES_BASE_URL = os.getenv("IMAGES_BASE_URL", "https://ccproxy111-ai.github.io/
 
 
 def _image_url(name: str) -> str:
-    return f"{IMAGES_BASE_URL}/{name}.jpg"
+    return f"{IMAGES_BASE_URL}/{name}.png"
 
 
 def image_embed(name: str, color: discord.Color | None = None) -> discord.Embed:
     embed = discord.Embed(color=color or discord.Color.blurple())
-    embed.set_image(url=_image_url(name))
+    embed.set_thumbnail(url=_image_url(name))
     return embed
 
 
 def attach_image(embed: discord.Embed, name: str) -> discord.Embed:
-    embed.set_image(url=_image_url(name))
+    embed.set_thumbnail(url=_image_url(name))
     return embed
 
 
