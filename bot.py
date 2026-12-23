@@ -484,8 +484,9 @@ def normalize_progress(raw: Any) -> dict[str, dict[str, dict[str, int]]]:
             poop = max(0, _to_int(entry.get("poop")) or 0)
             bank = max(0, _to_int(entry.get("bank")) or 0)
             jerk = max(0, _to_int(entry.get("jerk")) or 0)
-            if quota > 0 or poop > 0 or bank > 0 or jerk > 0:
-                clean[str(uid)] = {"work_quota": quota, "poop": poop, "bank": bank, "jerk": jerk}
+            pee = max(0, _to_int(entry.get("pee")) or 0)
+            if quota > 0 or poop > 0 or bank > 0 or jerk > 0 or pee > 0:
+                clean[str(uid)] = {"work_quota": quota, "poop": poop, "bank": bank, "jerk": jerk, "pee": pee}
         if clean:
             out[str(gid)] = clean
     return out
@@ -525,16 +526,16 @@ def progress_get(guild_id: int, user_id: int) -> dict[str, int]:
     entry = PROGRESS.get(str(guild_id), {}).get(str(user_id))
     if isinstance(entry, dict):
         return entry
-    return {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0}
+    return {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0}
 
 
 def progress_set(guild_id: int, user_id: int, key: str, value: int) -> None:
     global PROGRESS_DIRTY, PROGRESS_VERSION
     gid, uid = str(guild_id), str(user_id)
     users = PROGRESS.setdefault(gid, {})
-    entry = users.setdefault(uid, {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0})
+    entry = users.setdefault(uid, {"work_quota": 0, "poop": 0, "bank": 0, "jerk": 0, "pee": 0})
     entry[key] = max(0, int(value))
-    if all(int(entry.get(k, 0)) == 0 for k in ("work_quota", "poop", "bank", "jerk")):
+    if all(int(entry.get(k, 0)) == 0 for k in ("work_quota", "poop", "bank", "jerk", "pee")):
         users.pop(uid, None)
         if not users:
             PROGRESS.pop(gid, None)
@@ -2032,7 +2033,9 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("67", "", "🖕", "грубый мем 67"),
     ("порно", "", "🔞", "ссылка на порно"),
     ("дрочить", "дрочка", "💦", "дрочка: кончить и добавить в прогресс"),
-    ("топдрочунов", "дрочкатопц, топдрочил", "💦", "топ-5 по дрочке"),
+    ("топдрочунов", "дрочкатопы, топдрочил", "💦", "топ-5 по дрочке"),
+    ("поссать", "посать, пописать, писать, ссать, мочиться, помочиться", "💛", "поссать и добавить в прогресс"),
+    ("топсыкунов", "топссыкунов, топобоссышей, топссанья, топмочи", "💛", "топ-5 по ссанью"),
     ("команды", "", "📖", "список команд"),
 )
 
@@ -2040,7 +2043,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
 HELP_PAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("🎮 Развлечения", ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "67", "порно")),
     ("🐵 Валюта — обезьянки", ("баланс", "кредит", "работа", "балтоп", "кража", "перевести", "банк")),
-    ("🎰 Казино, 💩 какашки и прочее", ("казино", "какать", "топкакунов", "дрочить", "топдрочунов", "команды")),
+    ("🎰 Казино, 💩 какашки и прочее", ("казино", "какать", "топкакунов", "дрочить", "топдрочунов", "поссать", "топсыкунов", "команды")),
 )
 
 
@@ -2889,14 +2892,163 @@ async def topdrochunov(ctx: commands.Context) -> None:
     await say_jerk_top(ctx)
 
 
-@bot.hybrid_command(name="дрочкатопц", description="Топ-5 по дрочке")
-async def drochkatopc(ctx: commands.Context) -> None:
+@bot.hybrid_command(name="дрочкатопы", description="Топ-5 по дрочке")
+async def drochkatopy(ctx: commands.Context) -> None:
     await say_jerk_top(ctx)
 
 
 @bot.hybrid_command(name="топдрочил", description="Топ-5 по дрочке")
 async def topdrochil(ctx: commands.Context) -> None:
     await say_jerk_top(ctx)
+
+
+PEE_MAX_ML = 3000
+PEE_COLOR = discord.Color.from_rgb(255, 214, 0)
+PEE_MESSAGES: tuple[str, ...] = (
+    "💛 Жёлтая струя",
+    "🟡 Ссыкляк",
+    "💧 Капнул в штаны",
+    "🚽 Мимо унитаза",
+    "🌊 Потоп в туалете",
+    "🟡 Цвет — как янтарь",
+    "💦 Тонкой струйкой",
+    "😳 Обоссался со страху",
+    "🤣 Соседи снизу в восторге",
+    "🫗 Полный бачок",
+    "💛 Мощный напор",
+    "🟡 Моча-компот",
+    "🚽 Попал точно в цель",
+    "💧 Три капли",
+    "🌊 Залил весь пол",
+    "😅 Терпел-терпел — и как дал",
+    "🟡 Янтарный водопад",
+    "🫙 Сухо, даже не капнуло",
+    "💦 Фонтан из штанов",
+    "🚽 Унитаз в шоке",
+)
+
+
+async def say_pee(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    ml = random.randint(0, PEE_MAX_ML)
+    total = progress_add(ctx.guild.id, ctx.author.id, "pee", ml)
+    phrase = random.choice(PEE_MESSAGES)
+    embed = discord.Embed(
+        title="💛 Поссал!",
+        description=(
+            f"{phrase} — **{format_volume(ml)}**\n"
+            f"💧 Всего нассано: **{format_volume(total)}**"
+        ),
+        color=PEE_COLOR,
+    )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="поссать", description="Поссать и добавить в прогресс")
+async def possat(ctx: commands.Context) -> None:
+    await say_pee(ctx)
+
+
+@bot.hybrid_command(name="посать", description="Поссать и добавить в прогресс")
+async def posat(ctx: commands.Context) -> None:
+    await say_pee(ctx)
+
+
+@bot.hybrid_command(name="пописать", description="Поссать и добавить в прогресс")
+async def popisat(ctx: commands.Context) -> None:
+    await say_pee(ctx)
+
+
+@bot.hybrid_command(name="писать", description="Поссать и добавить в прогресс")
+async def pisat(ctx: commands.Context) -> None:
+    await say_pee(ctx)
+
+
+@bot.hybrid_command(name="ссать", description="Поссать и добавить в прогресс")
+async def ssat(ctx: commands.Context) -> None:
+    await say_pee(ctx)
+
+
+@bot.hybrid_command(name="мочиться", description="Поссать и добавить в прогресс")
+async def mochitsya(ctx: commands.Context) -> None:
+    await say_pee(ctx)
+
+
+@bot.hybrid_command(name="помочиться", description="Поссать и добавить в прогресс")
+async def pomochitsya(ctx: commands.Context) -> None:
+    await say_pee(ctx)
+
+
+def pee_top(guild_id: int, limit: int = 5) -> list[tuple[int, int]]:
+    users = PROGRESS.get(str(guild_id), {})
+    rows: list[tuple[int, int]] = []
+    for uid_raw, entry in users.items():
+        if not isinstance(entry, dict):
+            continue
+        uid = _to_int(uid_raw)
+        ml = _to_int(entry.get("pee")) or 0
+        if uid is not None and ml > 0:
+            rows.append((uid, ml))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return rows[:limit]
+
+
+def build_peetop_embed(guild: discord.Guild | None, rows: list[tuple[int, int]]) -> discord.Embed:
+    embed = discord.Embed(
+        title="💛 Топ-5 — ссыкуны",
+        color=PEE_COLOR,
+    )
+    medals = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣")
+    lines: list[str] = []
+    for index, (user_id, ml) in enumerate(rows[:5]):
+        member = guild.get_member(user_id) if guild is not None else None
+        if member is not None:
+            name = getattr(member, "display_name", None) or member.name
+        else:
+            name = f"участник {user_id}"
+        safe_name = discord.utils.escape_markdown(name)[:32]
+        lines.append(f"{medals[index]} **{safe_name}** — {format_volume(ml)}")
+    embed.description = "\n".join(lines)
+    embed.set_footer(text=f"Всего поссавших: {len(pee_top(guild.id, 100000)) if guild else 0}")
+    return embed
+
+
+async def say_pee_top(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = pee_top(ctx.guild.id, 5)
+    embed = build_peetop_embed(ctx.guild, rows)
+    if not rows:
+        embed.description = "Пока никто не писал — начни с `!поссать`!"
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="топсыкунов", description="Топ-5 по ссанью")
+async def topsykunov(ctx: commands.Context) -> None:
+    await say_pee_top(ctx)
+
+
+@bot.hybrid_command(name="топссыкунов", description="Топ-5 по ссанью")
+async def topssykunov(ctx: commands.Context) -> None:
+    await say_pee_top(ctx)
+
+
+@bot.hybrid_command(name="топобоссышей", description="Топ-5 по ссанью")
+async def topobossyshey(ctx: commands.Context) -> None:
+    await say_pee_top(ctx)
+
+
+@bot.hybrid_command(name="топссанья", description="Топ-5 по ссанью")
+async def topssanya(ctx: commands.Context) -> None:
+    await say_pee_top(ctx)
+
+
+@bot.hybrid_command(name="топмочи", description="Топ-5 по ссанью")
+async def topmochi(ctx: commands.Context) -> None:
+    await say_pee_top(ctx)
 
 
 @bot.event
