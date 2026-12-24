@@ -15,7 +15,7 @@
       "poop": 23919,
       "rights": [],
       "trash": 0,
-      "weight": 25711,
+      "weight": 0,
       "work_level": 1,
       "work_quota": 6
     },
@@ -72,7 +72,7 @@
       "poop": 92644,
       "rights": [],
       "trash": 0,
-      "weight": 3671,
+      "weight": 0,
       "work_level": 1,
       "work_quota": 16
     },
@@ -132,7 +132,7 @@
       "poop": 46670,
       "rights": [],
       "trash": 8282,
-      "weight": 13973,
+      "weight": 0,
       "work_level": 1,
       "work_quota": 8
     }
