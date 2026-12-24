@@ -61,13 +61,17 @@
       "bank": 1592,
       "boosts": {},
       "burp": 4,
-      "catcher_last": 0.0,
+      "catcher_last": 1798124833.3213842,
       "catcher_pending": 0.0,
       "catcher_total": 0,
-      "catchers": [],
+      "catchers": [
+        "petukh"
+      ],
       "fart": 5,
       "jerk": 6010,
-      "lovun_stars": {},
+      "lovun_stars": {
+        "petukh": 1
+      },
       "pee": 13504,
       "poop": 99699,
       "rights": [],
