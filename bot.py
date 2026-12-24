@@ -2449,7 +2449,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("балтоп", "баланстоп", "🏆", "топ-5 по обезьянкам"),
     ("кража", "украсть", "🥷", "украсть обезьянок у участника"),
     ("дуэль", "", "⚔️", "вызвать участника на дуэль (со ставкой или без)"),
-    ("ограбление", "граба", "🦹", "ограбить банк: 2500–10000 или штраф"),
+    ("ограбление", "граба", "🦹", "ограбить банк: 2500–10000 или штраф до 15 000"),
     ("перевести", "перевод, сбп, перекинуть", "💸", "перевести обезьянок (комиссия 10%)"),
     ("банк", "", "🏦", "банк: пополнить или снять электронных обезьянок"),
     ("какать", "покакать, срать, посрать", "💩", "покакать и добавить в прогресс"),
@@ -3649,6 +3649,7 @@ class QuizView(discord.ui.View):
         self.correct_index = int(correct_index)
         self.finished = False
         self.message = None
+        self.attempted: set[int] = set()
         for index, option in enumerate(self.options):
             button = discord.ui.Button(
                 label=str(option)[:80],
@@ -3675,8 +3676,13 @@ class QuizView(discord.ui.View):
         if self.finished:
             await self._safe_ephemeral(interaction, "⌛ Квиз уже завершён.")
             return
+        user_id = int(interaction.user.id)
+        if user_id in self.attempted:
+            await self._safe_ephemeral(interaction, "⌛ Ты уже использовал свою попытку в этом квизе — она одна на человека.")
+            return
+        self.attempted.add(user_id)
         if int(index) != self.correct_index:
-            await self._safe_ephemeral(interaction, "❌ Неверно! Попробуй ещё раз, пока не вышло время.")
+            await self._safe_ephemeral(interaction, "❌ Неверно! Попытка использована — в этом квизе у тебя была одна попытка.")
             return
         self.finished = True
         if QUIZ_ACTIVE.get(self.guild_id) is self:
@@ -5423,12 +5429,12 @@ async def topmochi(ctx: commands.Context) -> None:
 
 
 ROBBERY_SUCCESS_CHANCE = 0.25
-ROBBERY_FAIL_CHANCE = 0.6
-ROBBERY_FINE_CHANCE = 0.15
+ROBBERY_FAIL_CHANCE = 0.55
+ROBBERY_FINE_CHANCE = 0.20
 ROBBERY_SUCCESS_MIN = 2500
 ROBBERY_SUCCESS_MAX = 10000
 ROBBERY_FINE_MIN = 500
-ROBBERY_FINE_MAX = 1500
+ROBBERY_FINE_MAX = 15000
 
 ROBBERY_SUCCESS_PHRASES: tuple[str, ...] = (
     "🦹 Ты вскрыл сейф банка и вынес всё, что плохо лежало!",
@@ -5504,12 +5510,12 @@ async def say_robbery(ctx: commands.Context) -> None:
     await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
-@bot.hybrid_command(name="ограбление", description="Ограбить банк: 2500–10000 обезьянок или штраф")
+@bot.hybrid_command(name="ограбление", description="Ограбить банк: 2500–10000 обезьянок или штраф до 15 000")
 async def ograblenie_cmd(ctx: commands.Context) -> None:
     await say_robbery(ctx)
 
 
-@bot.hybrid_command(name="граба", description="Ограбить банк: 2500–10000 обезьянок или штраф")
+@bot.hybrid_command(name="граба", description="Ограбить банк: 2500–10000 обезьянок или штраф до 15 000")
 async def graba_cmd(ctx: commands.Context) -> None:
     await say_robbery(ctx)
 
