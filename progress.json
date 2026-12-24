@@ -120,7 +120,7 @@
     "705710584997478421": {
       "bank": 9921,
       "boosts": {},
-      "burp": 0,
+      "burp": 1,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
       "catcher_total": 0,
