@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-24T11:04:36+00:00",
+  "updated_at": "2026-12-24T12:33:45+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -187,6 +187,12 @@
       "slash": true
     },
     {
+      "name": "автор",
+      "description": "Кто создал бота",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "бал",
       "description": "Показать баланс обезьянок (свой или участника)",
       "prefix": true,
@@ -229,6 +235,12 @@
       "slash": true
     },
     {
+      "name": "вес",
+      "description": "Узнать свой вес или вес участника",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "граба",
       "description": "Ограбить банк: 2500–10000 обезьянок или штраф",
       "prefix": true,
@@ -265,6 +277,18 @@
       "slash": true
     },
     {
+      "name": "еда",
+      "description": "Поесть и набрать вес (от 10 г до 5 кг)",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "есть",
+      "description": "Поесть и набрать вес (от 10 г до 5 кг)",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "каз",
       "description": "Казино: удвоить ставку или проиграть",
       "prefix": true,
@@ -289,6 +313,12 @@
       "slash": true
     },
     {
+      "name": "квиз",
+      "description": "Квиз: вопрос и 4 варианта ответа — победителю 100–300 обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "команды",
       "description": "Список всех команд",
       "prefix": true,
@@ -309,6 +339,12 @@
     {
       "name": "кто",
       "description": "Выбрать случайного участника сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "кушать",
+      "description": "Поесть и набрать вес (от 10 г до 5 кг)",
       "prefix": true,
       "slash": true
     },
@@ -349,6 +385,12 @@
       "slash": true
     },
     {
+      "name": "опрос",
+      "description": "Квиз: вопрос и 4 варианта ответа — победителю 100–300 обезьянок",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "пердануть",
       "description": "Пукнуть и добавить в прогресс",
       "prefix": true,
@@ -385,8 +427,20 @@
       "slash": true
     },
     {
+      "name": "поесть",
+      "description": "Поесть и набрать вес (от 10 г до 5 кг)",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "покакать",
       "description": "Покакать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "покушать",
+      "description": "Поесть и набрать вес (от 10 г до 5 кг)",
       "prefix": true,
       "slash": true
     },
@@ -523,6 +577,12 @@
       "slash": true
     },
     {
+      "name": "создатель",
+      "description": "Кто создал бота",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "срать",
       "description": "Покакать и добавить в прогресс",
       "prefix": true,
@@ -541,6 +601,12 @@
       "slash": true
     },
     {
+      "name": "топвес",
+      "description": "Топ-5 самых толстых участников",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "топдрочил",
       "description": "Топ-5 по дрочке",
       "prefix": true,
@@ -549,6 +615,24 @@
     {
       "name": "топдрочунов",
       "description": "Топ-5 по дрочке",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топеда",
+      "description": "Топ-5 самых толстых участников",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топжир",
+      "description": "Топ-5 самых толстых участников",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топжирных",
+      "description": "Топ-5 самых толстых участников",
       "prefix": true,
       "slash": true
     },
