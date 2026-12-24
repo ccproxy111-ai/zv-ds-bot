@@ -58,7 +58,7 @@
       "work_quota": 1
     },
     "1257434341030625432": {
-      "bank": 2909,
+      "bank": 3122,
       "boosts": {},
       "burp": 4,
       "catcher_last": 0.0,
@@ -71,7 +71,7 @@
       "pee": 13504,
       "poop": 99699,
       "rights": [],
-      "trash": 3500,
+      "trash": 0,
       "weight": 10435,
       "work_level": 1,
       "work_quota": 18
@@ -131,7 +131,7 @@
       "pee": 3566,
       "poop": 46670,
       "rights": [],
-      "trash": 8952,
+      "trash": 12027,
       "weight": 2239,
       "work_level": 1,
       "work_quota": 8
