@@ -32,8 +32,9 @@
       "text": "ХУУУУУУУУЙ",
       "color": "#5865f2",
       "mention_everyone": true,
-      "status": "pending",
-      "created_at": "2026-12-25T23:38:06.584Z"
+      "status": "done",
+      "created_at": "2026-12-25T23:38:06.584Z",
+      "processed_at": "2026-12-25T23:38:11+00:00"
     }
   ]
 }
