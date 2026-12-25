@@ -245,6 +245,10 @@ HI_VARIANTS: tuple[str, ...] = (
     "Пока.",
 )
 FORBIDDEN_REPLY = "Ты далбоёб? Ты не видишь как канал называется?"
+# Основной чат и канал, куда идти за командами (для приватной подсказки)
+MAIN_CHAT_ID = 1476683944257654894
+COMMANDS_CHANNEL_ID = 1495521312825933976
+MAIN_CHAT_COMMAND_REPLY_TEMPLATE = "Чтобы прописывать команды, зайди в чат {channel}"
 
 
 # Картинки к командам лежат в репозитории (images/) и раздаются через GitHub Pages.
@@ -1436,6 +1440,30 @@ def build_unknown_command_reply(content: str, parsed: tuple[str, str] | None = N
     return "\n".join(lines)
 
 
+def is_main_chat(channel: Any) -> bool:
+    """True для основного чата сервера (не для веток, в т.ч. приватных уведомлений)."""
+    if channel is None:
+        return False
+    if isinstance(channel, discord.Thread) or getattr(channel, "parent_id", None) is not None:
+        return False
+    if getattr(channel, "id", None) == MAIN_CHAT_ID:
+        return True
+    return "основной" in (getattr(channel, "name", "") or "").casefold()
+
+
+def commands_channel_mention(guild: Any) -> str:
+    for ch in getattr(guild, "text_channels", None) or []:
+        if "команды" in (getattr(ch, "name", "") or "").casefold():
+            cid = getattr(ch, "id", None)
+            if cid is not None:
+                return f"<#{cid}>"
+    return f"<#{COMMANDS_CHANNEL_ID}>"
+
+
+def main_chat_command_reply(guild: Any) -> str:
+    return MAIN_CHAT_COMMAND_REPLY_TEMPLATE.format(channel=commands_channel_mention(guild))
+
+
 async def delete_blocked_command_message(message: discord.Message) -> None:
     try:
         await message.delete()
@@ -1463,6 +1491,15 @@ async def on_message(message: discord.Message) -> None:
     parsed = parse_command_token(content)
     guild_cfg = guild_config(message.guild.id)
     ticket_open = is_ticket_open_text(content)
+    # Основной чат: сообщения-команды на «!» и «/» удаляем и пишем автору приватно
+    # (в ветке «Уведомление», её видит только автор), куда идти за командами.
+    if content[:1] in UNKNOWN_COMMAND_PREFIXES and is_main_chat(message.channel):
+        await delete_blocked_command_message(message)
+        try:
+            await notify_author(message, main_chat_command_reply(message.guild))
+        except Exception:
+            log.exception("Не удалось отправить уведомление автору команды в основном чате")
+        return
     # Автоудаление команд в канале: любые сообщения на «!» и «/» удаляем, не отвечаем
     if content[:1] in UNKNOWN_COMMAND_PREFIXES and delete_commands_for_channel(guild_cfg, message.channel):
         await delete_blocked_command_message(message)
@@ -1615,7 +1652,7 @@ def schedule_notice_thread_deletion(thread: discord.Thread, key: tuple[int, int]
     NOTICE_DELETE_TASKS[key] = asyncio.create_task(delete_notice_thread_later(thread, key, generation))
 
 
-async def notify_author(message: discord.Message) -> None:
+async def notify_author(message: discord.Message, text: str = FORBIDDEN_REPLY) -> None:
     channel = message.channel
     author = message.author
     target: Any = channel.parent if isinstance(channel, discord.Thread) else channel
@@ -1634,7 +1671,7 @@ async def notify_author(message: discord.Message) -> None:
                 try:
                     if thread.archived:
                         thread = await thread.edit(archived=False)
-                    await thread.send(FORBIDDEN_REPLY)
+                    await thread.send(text)
                     schedule_notice_thread_deletion(thread, key)
                     return
                 except discord.Forbidden:
@@ -1646,7 +1683,7 @@ async def notify_author(message: discord.Message) -> None:
         return
     try:
         await channel.send(
-            FORBIDDEN_REPLY,
+            text,
             allowed_mentions=discord.AllowedMentions(users=[author], replied_user=False),
             delete_after=NOTICE_LIFETIME,
         )
@@ -1932,6 +1969,19 @@ async def check_blocked_interaction(interaction: discord.Interaction) -> bool:
     name = getattr(cmd, "qualified_name", None) or getattr(cmd, "name", None)
     if not name:
         return True
+    # Основной чат: любую слэш-команду не выполняем и показываем автору эфемерную
+    # подсказку (её видит только он), куда идти за командами.
+    if is_main_chat(channel):
+        log.info(
+            "Слэш-команда /%s в основном чате (сервер %s) — не выполняю, показываю подсказку",
+            name,
+            guild.id,
+        )
+        try:
+            await interaction.response.send_message(main_chat_command_reply(guild), ephemeral=True)
+        except discord.HTTPException:
+            log.exception("Не удалось отправить эфемерную подсказку в основном чате")
+        return False
     try:
         cfg = guild_config(guild.id)
         blocked = blocked_commands_for_channel(cfg, channel)
