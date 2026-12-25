@@ -17,7 +17,7 @@
       "trash": 0,
       "weight": 3308,
       "work_level": 1,
-      "work_quota": 9
+      "work_quota": 10
     },
     "1138465606413324388": {
       "bank": 0,
@@ -62,7 +62,7 @@
       "boosts": {},
       "burp": 6,
       "catcher_last": 1798197448.285768,
-      "catcher_pending": 38.22578732940886,
+      "catcher_pending": 38.225787,
       "catcher_total": 0,
       "catchers": [
         "petukh"
@@ -85,7 +85,7 @@
       "boosts": {},
       "burp": 3,
       "catcher_last": 1798178721.006508,
-      "catcher_pending": 0.0004753750562667847,
+      "catcher_pending": 0.000475,
       "catcher_total": 0,
       "catchers": [
         "petukh"
@@ -130,7 +130,7 @@
       "boosts": {},
       "burp": 1,
       "catcher_last": 1798125384.8248453,
-      "catcher_pending": 0.009418807162178888,
+      "catcher_pending": 0.009419,
       "catcher_total": 0,
       "catchers": [
         "petukh"
