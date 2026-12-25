@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-25T23:34:56+00:00",
+  "updated_at": "2026-12-25T23:35:32+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -188,6 +188,18 @@
     {
       "name": "iq",
       "description": "Узнать свой IQ от 0 до 300",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "mog",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "mogg",
+      "description": "",
       "prefix": true,
       "slash": true
     },
@@ -386,6 +398,30 @@
     {
       "name": "магазин",
       "description": "Магазин: ловуны, бусты и права",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "мог",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "могг",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "моггнуть",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "могнуть",
+      "description": "",
       "prefix": true,
       "slash": true
     },
