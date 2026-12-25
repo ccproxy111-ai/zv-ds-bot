@@ -154,6 +154,7 @@ CHANCE_DEFAULTS: dict[str, float] = {
     "ticket_drop": 40.0,
     "lottery_win": 30.0,
     "duel_hit": 50.0,
+    "mogg_success": 50.0,
     "chat_reply": 3.0,
     "lottery_weight_0": 60.0,
     "lottery_weight_1": 25.0,
@@ -1122,6 +1123,7 @@ class AutoModBot(commands.Bot):
             config_sync_loop.start()
             state_publish_loop.start()
             ticket_grants_loop.start()
+            announcements_loop.start()
         balances_save_loop.start()
         progress_save_loop.start()
         cooldowns_save_loop.start()
@@ -2588,6 +2590,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("предсказание", "", "🔮", "случайное предсказание"),
     ("рандом", "", "🎲", "да или нет"),
     ("вероятность", "", "📊", "вероятность фразы"),
+    ("могг", "мог, моггнуть, могнуть, mogg, mog", "💪", "моггнуть участника — шанс 50 на 50"),
     ("баланс", "бал", "🐵", "баланс обезьянок"),
     ("кредит", "", "🎁", "получить 10–100 обезьянок"),
     ("работа", "работать", "💼", "заработать обезьянок — зарплата растёт с уровнем работы"),
@@ -2631,7 +2634,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
 HELP_PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("👋 Знакомства и развлечения",
      "Поздороваться, испытать удачу и проверить IQ.",
-     ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "iq")),
+     ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "могг", "iq")),
     ("🐵 Валюта — обезьянки",
      "Баланс, заработок, переводы и банк.",
      ("баланс", "кредит", "работа", "балтоп", "перевести", "банк")),
@@ -4830,6 +4833,132 @@ async def ticket_grants_loop() -> None:
         await process_pending_ticket_grants()
     except Exception:
         log.exception("Ошибка проверки выдач лотерейных билетов")
+
+
+# ===================== ОПОВЕЩЕНИЯ С САЙТА =====================
+
+ANNOUNCEMENTS_PATH = os.getenv("ANNOUNCEMENTS_PATH", "announcements.json").strip() or "announcements.json"
+ANNOUNCEMENTS_SENT: set[str] = set()
+
+
+def _announce_channel(guild: Any, channel_id: Any) -> Any:
+    """Канал для оповещения: выбранный на сайте или основной чат, если не выбран."""
+    cid = _to_int(channel_id)
+    if cid is not None:
+        ch = guild.get_channel(cid)
+        return ch if isinstance(ch, discord.TextChannel) else None
+    return _grant_channel(guild, None)
+
+
+def _announce_color(raw: Any) -> int:
+    text = str(raw or "").strip().lstrip("#")
+    if re.fullmatch(r"[0-9a-fA-F]{6}", text):
+        return int(text, 16)
+    return 0x5865F2
+
+
+async def apply_announcement(guild: Any, item: dict[str, Any]) -> str | None:
+    """Отправляет оповещение от имени бота. Возвращает текст ошибки или None при успехе."""
+    channel = _announce_channel(guild, item.get("channel_id"))
+    if channel is None:
+        return "канал не найден"
+    title = str(item.get("title") or "").strip()[:256]
+    text = str(item.get("text") or "").strip()[:4000]
+    if not title and not text:
+        return "пустое сообщение"
+    mention_everyone = bool(item.get("mention_everyone"))
+    embed = discord.Embed(
+        color=discord.Color(_announce_color(item.get("color"))),
+        timestamp=datetime.now(timezone.utc),
+    )
+    if title:
+        embed.title = title
+    if text:
+        embed.description = text
+    embed.set_footer(text="ZV-DS · оповещение")
+    try:
+        await channel.send(
+            content="@everyone" if mention_everyone else None,
+            embed=embed,
+            allowed_mentions=(
+                discord.AllowedMentions(everyone=True, users=False, roles=False)
+                if mention_everyone
+                else discord.AllowedMentions.none()
+            ),
+        )
+    except discord.Forbidden:
+        return "нет прав писать в канал"
+    except discord.HTTPException:
+        log.exception("Не удалось отправить оповещение в канал %s", getattr(channel, "id", "?"))
+        return "ошибка Discord"
+    return None
+
+
+async def process_pending_announcements() -> bool:
+    if bot.store is None or not bot.is_ready():
+        return False
+    text, sha, _etag, _not_modified = await bot.store.get_file(ANNOUNCEMENTS_PATH)
+    if not text:
+        return False
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        log.error("%s содержит некорректный JSON", ANNOUNCEMENTS_PATH)
+        return False
+    items = data.get("announcements") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return False
+    changed = False
+    for item in items:
+        if not isinstance(item, dict) or item.get("status") != "pending":
+            continue
+        key = str(item.get("id") or "")
+        if key and key in ANNOUNCEMENTS_SENT:
+            # Сообщение уже отправлено, но статус не сохранился (например, конфликт файла) —
+            # не отправляем повторно, просто помечаем выполненным.
+            item["status"] = "done"
+            item["processed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            changed = True
+            continue
+        guild_id = _to_int(item.get("guild_id"))
+        guild = bot.get_guild(guild_id) if guild_id else None
+        error = "сервер не найден"
+        if guild is not None:
+            try:
+                error = await apply_announcement(guild, item)
+            except Exception:
+                log.exception("Не удалось отправить оповещение по заявке с сайта")
+                error = "внутренняя ошибка"
+        if error is None and key:
+            ANNOUNCEMENTS_SENT.add(key)
+            if len(ANNOUNCEMENTS_SENT) > 500:
+                ANNOUNCEMENTS_SENT.clear()
+        item["status"] = "error" if error else "done"
+        if error:
+            item["error"] = error
+        else:
+            item.pop("error", None)
+        item["processed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        changed = True
+    if changed:
+        data["announcements"] = items[-50:]
+        ok = await bot.store.put_file(
+            ANNOUNCEMENTS_PATH,
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            "Отправка оповещения с сайта",
+            sha,
+        )
+        if not ok:
+            log.warning("Не удалось сохранить статусы оповещений в %s (конфликт SHA)", ANNOUNCEMENTS_PATH)
+    return changed
+
+
+@tasks.loop(seconds=5)
+async def announcements_loop() -> None:
+    try:
+        await process_pending_announcements()
+    except Exception:
+        log.exception("Ошибка проверки оповещений с сайта")
 
 
 MAIN_GUILD_ID = 1476682023534854256
@@ -7406,6 +7535,120 @@ async def say_duel(ctx: commands.Context, target_raw: str = "", bet_raw: str = "
 @app_commands.describe(target="Ник или @упоминание соперника", bet="Ставка в обезьянках (необязательно)")
 async def duel_cmd(ctx: commands.Context, target: str = "", bet: str = "") -> None:
     await say_duel(ctx, target, bet)
+
+
+# ===================== МОГГ =====================
+
+MOGG_SUCCESS_PHRASES: tuple[str, ...] = (
+    "💪 {mogger} моггнул {target}! Тот даже не понял, что произошло.",
+    "🔥 {target} моггнут. Сопротивление было бесполезным.",
+    "😎 {mogger} моггнул {target} — теперь тот смотрит на него снизу вверх.",
+    "🏆 Могг прошёл успешно: {target} раздавлен аурой {mogger}.",
+    "⚡ {target} официально моггнут. Челюсть {mogger} вне конкуренции.",
+    "💅 {mogger} моггнул {target} так, что у того пропал сон.",
+    "👑 Могг засчитан: {target} признал превосходство {mogger}.",
+    "🚀 {mogger} моггнул {target} — аура +1000, самооценка {target} −1000.",
+    "🎯 Могг в цель! {target} пытается вспомнить, где его место.",
+    "🥇 {target} моггнут чисто и безупречно. Даже зеркало {mogger} завидует.",
+)
+
+MOGG_FAIL_PHRASES: tuple[str, ...] = (
+    "❌ Не вышло: {target} даже не заметил попытки {mogger} моггнуть.",
+    "😬 {mogger} попытался моггнуть {target}, но получилось как-то жалко.",
+    "💀 Могг провалился: {target} посмотрел на {mogger} и засмеялся.",
+    "🤡 {mogger} моггнул {target}... в своих фантазиях. В реальности — мимо.",
+    "🚫 {target} заблокировал могг {mogger} одним лишь взглядом.",
+    "📉 Аура не выдержала: {target} остался в форме, а {mogger} — нет.",
+    "😅 Не сегодня: {target} устоял перед моггом {mogger}.",
+    "🫠 Могг {mogger} растаял на полпути. {target} даже не моргнул.",
+    "🧱 Могг {mogger} отскочил от {target}, как мяч от стены.",
+    "🥴 {mogger} попытался моггнуть {target}, но споткнулся на ровном месте.",
+)
+
+
+async def say_mogg(ctx: commands.Context, target_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    query = normalize_member_query(target_raw)
+    if not query:
+        await ctx.reply(
+            "💪 Напиши, кого моггнуть: `!могг @ник` или `!могг Ник`",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    target = resolve_member_by_query(ctx.guild, target_raw)
+    if target is None:
+        await ctx.reply(
+            f"💪 Не нашёл участника «{query[:100]}» на сервере.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    if target.id == ctx.author.id:
+        await ctx.reply(
+            "💪 Себя моггнуть нельзя — ты и так уже легенда. Выбери кого-нибудь другого!",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    if getattr(target, "bot", False):
+        await ctx.reply(
+            "💪 Бота моггнуть нельзя — у него иммунитет. Попробуй кого-нибудь из смертных!",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    mogger_name = discord.utils.escape_markdown(getattr(ctx.author, "display_name", None) or ctx.author.name)
+    target_name = discord.utils.escape_markdown(getattr(target, "display_name", None) or target.name)
+    success = random.random() < chance_get(ctx.guild.id, "mogg_success") / 100.0
+    pool = MOGG_SUCCESS_PHRASES if success else MOGG_FAIL_PHRASES
+    phrase = random.choice(pool).format(mogger=f"**{mogger_name}**", target=f"**{target_name}**")
+    embed = discord.Embed(
+        title="💪 Могг удался!" if success else "❌ Могг не удался",
+        description=phrase,
+        color=discord.Color.green() if success else discord.Color.red(),
+    )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="могг", description="Попытаться моггнуть участника (шанс 50/50)")
+@app_commands.guilds(MAIN_GUILD)
+@app_commands.describe(target="Ник или @упоминание участника")
+async def mogg_cmd(ctx: commands.Context, *, target: str = "") -> None:
+    await say_mogg(ctx, target)
+
+
+@bot.hybrid_command(name="мог", description="Попытаться моггнуть участника (шанс 50/50)")
+@app_commands.guilds(MAIN_GUILD)
+@app_commands.describe(target="Ник или @упоминание участника")
+async def mog_cmd(ctx: commands.Context, *, target: str = "") -> None:
+    await say_mogg(ctx, target)
+
+
+@bot.hybrid_command(name="моггнуть", description="Попытаться моггнуть участника (шанс 50/50)")
+@app_commands.guilds(MAIN_GUILD)
+@app_commands.describe(target="Ник или @упоминание участника")
+async def moggnut_cmd(ctx: commands.Context, *, target: str = "") -> None:
+    await say_mogg(ctx, target)
+
+
+@bot.hybrid_command(name="могнуть", description="Попытаться моггнуть участника (шанс 50/50)")
+@app_commands.guilds(MAIN_GUILD)
+@app_commands.describe(target="Ник или @упоминание участника")
+async def mognut_cmd(ctx: commands.Context, *, target: str = "") -> None:
+    await say_mogg(ctx, target)
+
+
+@bot.hybrid_command(name="mogg", description="Попытаться моггнуть участника (шанс 50/50)")
+@app_commands.guilds(MAIN_GUILD)
+@app_commands.describe(target="Ник или @упоминание участника")
+async def mogg_en_cmd(ctx: commands.Context, *, target: str = "") -> None:
+    await say_mogg(ctx, target)
+
+
+@bot.hybrid_command(name="mog", description="Попытаться моггнуть участника (шанс 50/50)")
+@app_commands.guilds(MAIN_GUILD)
+@app_commands.describe(target="Ник или @упоминание участника")
+async def mog_en_cmd(ctx: commands.Context, *, target: str = "") -> None:
+    await say_mogg(ctx, target)
 
 
 @bot.event
