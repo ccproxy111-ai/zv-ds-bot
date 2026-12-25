@@ -14,6 +14,7 @@
       "pee": 8834,
       "poop": 35477,
       "rights": [],
+      "tickets": 0,
       "trash": 0,
       "weight": 7296,
       "work_level": 1,
@@ -33,6 +34,7 @@
       "pee": 0,
       "poop": 0,
       "rights": [],
+      "tickets": 0,
       "trash": 0,
       "weight": 0,
       "work_level": 1,
@@ -52,6 +54,7 @@
       "pee": 0,
       "poop": 9146,
       "rights": [],
+      "tickets": 0,
       "trash": 0,
       "weight": 0,
       "work_level": 1,
@@ -62,7 +65,7 @@
       "boosts": {},
       "burp": 6,
       "catcher_last": 1798210659.3861997,
-      "catcher_pending": 45.565287239822595,
+      "catcher_pending": 45.565287,
       "catcher_total": 0,
       "catchers": [
         "petukh"
@@ -75,7 +78,8 @@
       "pee": 15919,
       "poop": 104932,
       "rights": [],
-      "trash": 0,
+      "tickets": 1,
+      "trash": 4392,
       "weight": 11313,
       "work_level": 1,
       "work_quota": 26
@@ -94,6 +98,7 @@
       "pee": 0,
       "poop": 0,
       "rights": [],
+      "tickets": 0,
       "trash": 0,
       "weight": 0,
       "work_level": 1,
@@ -104,7 +109,7 @@
       "boosts": {},
       "burp": 3,
       "catcher_last": 1798201899.4811354,
-      "catcher_pending": 12.877405348475774,
+      "catcher_pending": 12.877405,
       "catcher_total": 0,
       "catchers": [
         "petukh"
@@ -120,6 +125,7 @@
         "slowmode",
         "private_1"
       ],
+      "tickets": 0,
       "trash": 0,
       "weight": 1369,
       "work_level": 1,
@@ -139,6 +145,7 @@
       "pee": 0,
       "poop": 8615,
       "rights": [],
+      "tickets": 0,
       "trash": 0,
       "weight": 0,
       "work_level": 1,
@@ -162,6 +169,7 @@
       "pee": 6745,
       "poop": 53336,
       "rights": [],
+      "tickets": 0,
       "trash": 17998,
       "weight": 3144,
       "work_level": 1,
