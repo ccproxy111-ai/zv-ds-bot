@@ -3,7 +3,7 @@
     "1055456785110139000": {
       "bank": 3995,
       "boosts": {},
-      "burp": 1,
+      "burp": 2,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
       "catcher_total": 0,
@@ -15,7 +15,7 @@
       "poop": 33461,
       "rights": [],
       "trash": 0,
-      "weight": 1834,
+      "weight": 3308,
       "work_level": 1,
       "work_quota": 9
     },
