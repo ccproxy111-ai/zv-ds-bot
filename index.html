@@ -456,13 +456,23 @@
   .empty { color: var(--muted); padding: 14px 8px; }
 
   /* ---------- Cooldowns tab ---------- */
-  .cd-cat { margin-bottom: 18px; }
-  .cd-cat-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
-  .cd-cat-head h3 { font-size: 12px; text-transform: uppercase; color: var(--muted); letter-spacing: .02em; margin: 0; font-weight: 700; }
+  .cd-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+  .cd-search { width: 240px; max-width: 100%; background: #1e1f22; border: 1px solid #4a4d55; border-radius: 6px; color: #fff; padding: 7px 10px; font-size: 13px; }
+  .cd-search:focus { border-color: var(--accent); outline: none; }
+  .cd-check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; user-select: none; }
+  .cd-stat { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .cd-cat { background: #2b2d31; border: 1px solid #3f4248; border-radius: 10px; margin-bottom: 10px; overflow: hidden; }
+  .cd-cat[hidden] { display: none !important; }
+  .cd-cat-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; margin: 0; cursor: pointer; list-style: none; }
+  .cd-cat-head::-webkit-details-marker { display: none; }
+  .cd-cat-head::before { content: '▸'; color: var(--muted); font-size: 12px; transition: transform .15s; }
+  .cd-cat[open] > .cd-cat-head::before { transform: rotate(90deg); }
+  .cd-cat-head h3 { font-size: 12px; text-transform: uppercase; color: var(--text-2); letter-spacing: .02em; margin: 0; font-weight: 700; }
   .cd-cat-count { font-size: 11px; color: var(--muted-2); }
-  .cd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+  .cd-cat-reset { margin-left: auto; padding: 3px 9px; font-size: 12px; flex: none; }
+  .cd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; padding: 0 12px 12px; }
   .cd-item {
-    background: #2b2d31;
+    background: #313338;
     border-radius: 6px;
     padding: 10px 12px;
     display: flex;
@@ -470,12 +480,19 @@
     gap: 8px;
     transition: background .12s;
   }
-  .cd-item:hover { background: #313338; }
+  .cd-item[hidden] { display: none !important; }
+  .cd-item:hover { background: #383a40; }
   .cd-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .cd-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .cd-name .cmd { font-weight: 600; color: #fff; word-break: break-word; font-size: 14px; }
-  .cd-name .sub { color: var(--muted); font-size: 12px; }
-  .cd-controls { display: flex; align-items: center; gap: 10px; }
+  .cd-name .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cd-controls { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+  .cd-row2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cd-quick { display: inline-flex; gap: 4px; margin-left: auto; }
+  .cd-quick button { background: #2b2d31; border: 1px solid #4a4d55; color: var(--text-2); border-radius: 6px; padding: 3px 7px; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+  .cd-quick button:hover { background: #4e5058; color: #fff; }
+  .cd-step { width: 26px; height: 26px; border-radius: 6px; border: 1px solid #4a4d55; background: #2b2d31; color: #fff; cursor: pointer; font-size: 11px; padding: 0; flex: none; }
+  .cd-step:hover { background: #4e5058; }
   .cd-range {
     -webkit-appearance: none;
     appearance: none;
@@ -509,13 +526,13 @@
   .cd-range::-moz-range-track { height: 6px; border-radius: 999px; background: #4e5058; }
   .cd-input { display: inline-flex; align-items: center; gap: 4px; flex: none; }
   .cd-input input[type=text] {
-    width: 70px;
-    text-align: right;
-    padding: 6px 8px;
+    width: 68px;
+    text-align: center;
+    padding: 5px 8px;
     font-size: 13px;
     background: #1e1f22;
     border: 1px solid #1f2024;
-    border-radius: 3px;
+    border-radius: 6px;
     color: #fff;
   }
   .cd-input input[type=text]:focus { border-color: var(--accent); }
@@ -555,6 +572,55 @@
   .ticket-notice { margin: 10px 0; font-size: 13px; }
   .ticket-notice.ok { color: #8ef0a2; }
   .ticket-notice.error { color: #ff9b9b; }
+
+  /* ---------- Announcements tab ---------- */
+  .ann-channel-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ann-channel-row label { color: var(--muted); font-size: 13px; }
+  .ann-channel-row select { max-width: 420px; background: #1e1f22; color: #fff; border: 1px solid #4a4d55; border-radius: 8px; padding: 8px 10px; }
+  .ann-search { width: 300px; max-width: 100%; background: #1e1f22; border: 1px solid #4a4d55; border-radius: 6px; color: #fff; padding: 7px 10px; font-size: 13px; margin-bottom: 12px; }
+  .ann-search:focus { outline: none; border-color: var(--accent); }
+  .ann-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; }
+  .ann-card { background: #2b2d31; border: 1px solid #3f4248; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .ann-card[hidden] { display: none !important; }
+  .ann-card-top { display: flex; align-items: center; gap: 8px; }
+  .ann-tag { font-size: 11px; color: var(--muted); background: #1e1f22; border-radius: 999px; padding: 2px 8px; }
+  .ann-dot { width: 10px; height: 10px; border-radius: 50%; margin-left: auto; box-shadow: 0 0 0 2px #1e1f22; }
+  .ann-card-title { font-weight: 700; color: #fff; font-size: 14px; }
+  .ann-card-text { color: var(--text-2); font-size: 12.5px; white-space: pre-line; line-height: 1.4; flex: 1; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+  .ann-card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ann-composer { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .ann-editor-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .ann-editor-col > label, .ann-preview-col > .muted { font-size: 12px; color: var(--muted); }
+  input#annTitle { width: 100%; background: #1e1f22; border: 1px solid #4a4d55; border-radius: 8px; color: #fff; padding: 9px 11px; font: inherit; }
+  input#annTitle:focus, textarea#annText:focus { outline: none; border-color: var(--accent); }
+  .ann-toolbar { display: flex; gap: 5px; flex-wrap: wrap; }
+  .ann-toolbar button { background: #2b2d31; border: 1px solid #4a4d55; color: var(--text-2); border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+  .ann-toolbar button:hover { background: #4e5058; color: #fff; }
+  textarea#annText { width: 100%; min-height: 150px; resize: vertical; background: #1e1f22; border: 1px solid #4a4d55; border-radius: 8px; color: #fff; padding: 10px 12px; font: 14px/1.45 var(--font); }
+  .ann-meta-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .ann-color-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  input#annColor { width: 38px; height: 28px; padding: 0; border: 1px solid #4a4d55; border-radius: 6px; background: #1e1f22; cursor: pointer; }
+  .ann-check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 13px; cursor: pointer; user-select: none; }
+  .ann-send-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ann-preview-col { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .ann-preview-msg { display: flex; gap: 12px; background: #313338; border-radius: 10px; padding: 14px; border: 1px solid #3f4248; }
+  .ann-avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 700; flex: none; }
+  .ann-msg-main { min-width: 0; flex: 1; }
+  .ann-bot-name { color: #fff; font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+  .ann-bot-name .ann-bot-tag { background: var(--accent); color: #fff; font-size: 10px; border-radius: 3px; padding: 1px 4px; margin-left: 4px; vertical-align: 1px; }
+  .ann-bot-name .ann-time { color: var(--muted); font-size: 11px; font-weight: 400; margin-left: 6px; }
+  .ann-everyone { display: inline-block; background: rgba(88, 101, 242, .25); color: #c9cdfb; border-radius: 4px; padding: 0 4px; font-size: 13px; margin-bottom: 4px; }
+  .ann-embed { border-left: 4px solid #5865f2; background: #2b2d31; border-radius: 4px; padding: 10px 12px; margin-top: 4px; }
+  .ann-embed-title { color: #fff; font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+  .ann-embed-desc { color: var(--text-2); font-size: 13.5px; line-height: 1.45; word-break: break-word; }
+  .ann-embed-desc code { background: #1e1f22; }
+  .ann-embed-desc .dc-pre { background: #1e1f22; border-radius: 4px; padding: 8px; overflow-x: auto; font: 12px/1.4 Consolas, monospace; }
+  .ann-embed-desc .dc-spoiler { background: #1e1f22; color: transparent; border-radius: 3px; }
+  .ann-embed-desc .dc-spoiler:hover { color: var(--text-2); }
+  .ann-embed-desc .dc-h { color: #fff; margin: 6px 0 2px; }
+  .ann-embed-desc blockquote { margin: 4px 0; padding-left: 8px; border-left: 3px solid #4e5058; }
+  .ann-embed-footer { color: var(--muted); font-size: 11px; margin-top: 8px; }
+  .ann-placeholder { color: var(--muted-2); font-style: italic; }
 
   /* ---------- Balances tab ---------- */
   .bal-status { font-size: 13px; min-height: 18px; margin: 4px 0 10px; }
@@ -621,8 +687,17 @@
   .panel-locked .btn[data-act="cancel"] { pointer-events: auto; opacity: .55; }
   .locked .rail-item { pointer-events: none; opacity: .55; }
 
+  .panel-locked .cd-step,
+  .panel-locked .cd-quick button,
+  .panel-locked .cd-toolbar input,
+  .panel-locked .ann-toolbar button,
+  .panel-locked textarea,
+  .panel-locked input[type=color] { pointer-events: none; opacity: .55; }
+
   /* ---------- Responsive ---------- */
   @media (max-width: 900px) {
+    .ann-composer { grid-template-columns: 1fr; }
+    .cd-stat { margin-left: 0; }
     .topbar { padding: 0 10px; }
     .brand-sub { display: none; }
     .app { grid-template-columns: 60px minmax(0, 1fr); height: auto; min-height: calc(100vh - 48px); }
@@ -740,6 +815,7 @@
     { id: 'predictions', icon: '🔮', title: 'Предсказания', sub: 'предсказывают, что будет дальше', members: ['предсказание'] },
     { id: 'random', icon: '🎯', title: 'Рандом', sub: 'отвечают «✅ - да» или «❌ - нет» 50 на 50', members: ['рандом'] },
     { id: 'probability', icon: '🎲', title: 'Вероятность', sub: 'считают случайную вероятность 1-100% для фразы', members: ['вероятность'] },
+    { id: 'mogg', icon: '💪', title: 'Могг', sub: 'моггают участников — шанс 50 на 50', members: ['могг', 'мог', 'моггнуть', 'могнуть', 'mogg', 'mog'] },
     { id: 'currency', icon: '🐵', title: 'Валюта — обезьянки', sub: 'баланс, банк, заработок, работа, кража, ограбление, переводы и топ-5', members: ['баланс', 'бал', 'кредит', 'работа', 'работать', 'балтоп', 'баланстоп', 'кража', 'украсть', 'ограбление', 'граба', 'перевести', 'перевод', 'сбп', 'перекинуть', 'банк'] },
     { id: 'casino', icon: '🎰', title: 'Казино', sub: 'ставка: удвоить или проиграть', members: ['казино', 'каз', 'деп'] },
     { id: 'poop', icon: '💩', title: 'Какашки', sub: 'какают и собирают прогресс по какашкам', members: ['какать', 'покакать', 'срать', 'посрать', 'топкакунов', 'топкакашек', 'топкакашки', 'топсрунов', 'какашкитоп', 'срунытоп'] },
@@ -797,14 +873,52 @@
     { id: 'duel', icon: '⚔️', title: 'Дуэль', sub: 'шанс попадания на выстреле', fields: [
       { key: 'duel_hit', label: 'Шанс попадания', unit: '%', def: 50, min: 0, max: 100, step: 1 }
     ] },
+    { id: 'mogg', icon: '💪', title: 'Могг', sub: '«могг» / «моггнуть» / «mogg» — шанс удачного могга', fields: [
+      { key: 'mogg_success', label: 'Шанс успешного могга', unit: '%', def: 50, min: 0, max: 100, step: 1 }
+    ] },
     { id: 'chat', icon: '💬', title: 'Случайные ответы в чат', sub: 'шанс ответить случайной фразой на обычное сообщение', fields: [
       { key: 'chat_reply', label: 'Шанс случайного ответа', unit: '%', def: 3, min: 0, max: 100, step: 0.5 }
     ] }
   ];
 
+  // Готовые сообщения для вкладки «Оповещения» (отправляются от имени бота с тегом @everyone)
+  var ANN_PRESETS = [
+    { id: 'update', icon: '🚀', tag: 'Обновление', title: '🚀 Вышло обновление!', color: '#5865f2', mention: true,
+      text: 'Бот получил новое обновление: свежие команды, исправления и улучшения.\n\nСпасибо, что вы с нами! 💙' },
+    { id: 'restart', icon: '🔄', tag: 'Перезагрузка', title: '🔄 Бот перезагружен', color: '#f0b232', mention: true,
+      text: 'Бот перезагружен и снова в сети! ⚡\nЕсли что-то пошло не так — попробуйте чуть позже. Приятной игры!' },
+    { id: 'hello', icon: '👋', tag: 'Приветствие', title: '👋 Всем привет!', color: '#23a55a', mention: true,
+      text: 'Заходите в чат, общайтесь и играйте — бот уже готов развлекать вас! 🐵' },
+    { id: 'event', icon: '🎉', tag: 'Событие', title: '🎉 Скоро ивент!', color: '#eb459e', mention: true,
+      text: 'Мы готовим **особое событие** для всего сервера!\nСледите за новостями — скоро будет весело. 🎊' },
+    { id: 'tickets', icon: '🎟️', tag: 'Лотерея', title: '🎟️ Всем лотерейные билеты!', color: '#f0b232', mention: true,
+      text: 'Каждому участнику выдан **лотерейный билет**! 🎁\nОткрыть: ``!билет открыть`` — совпадут 3 эмодзи, и получишь приз до **5 000 обезьянок**!' },
+    { id: 'double', icon: '💰', tag: 'Бонус', title: '💰 Двойные обезьянки!', color: '#23a55a', mention: true,
+      text: 'Сегодня особый день — **двойной доход** и больше обезьянок за любимые команды!\nУспейте заработать. 🐵✨' },
+    { id: 'maintenance', icon: '🛠️', tag: 'Тех. работы', title: '🛠️ Технические работы', color: '#f0b232', mention: true,
+      text: 'На сервере проводятся технические работы. Бот может временно не отвечать — скоро всё заработает!' },
+    { id: 'maintenance_done', icon: '✅', tag: 'Готово', title: '✅ Технические работы завершены', color: '#23a55a', mention: true,
+      text: 'Все работы завершены — бот снова работает в полную силу!\nСпасибо за терпение. 💚' },
+    { id: 'bonus', icon: '🎁', tag: 'Подарок', title: '🎁 Бонус всем!', color: '#5865f2', mention: true,
+      text: 'Заходите в бота и забирайте **бесплатные обезьянки**!\nКоманда: ``!кредит`` — бонус уже ждёт.' },
+    { id: 'important', icon: '📢', tag: 'Важное', title: '📢 Важное объявление', color: '#ed4245', mention: true,
+      text: 'Пожалуйста, прочитайте это объявление внимательно.\n> Соблюдайте правила сервера и уважайте друг друга.' },
+    { id: 'contest', icon: '🏆', tag: 'Конкурс', title: '🏆 Итоги конкурса', color: '#f0b232', mention: true,
+      text: 'Конкурс завершён! Спасибо всем за участие.\nПобедителей чествуем в чате — вы лучшие! 🥇' },
+    { id: 'shop', icon: '🛒', tag: 'Магазин', title: '🛒 Обновление магазина', color: '#eb459e', mention: true,
+      text: 'В магазине появились новые товары и улучшения!\nЗагляни: ``!магазин`` 🛍️' },
+    { id: 'quiz', icon: '❓', tag: 'Квиз', title: '❓ Новый квиз уже здесь!', color: '#5865f2', mention: true,
+      text: 'Проверь эрудицию: ``!квиз`` — 4 варианта ответа и награда **100–300 обезьянок** за победу! 🧠' },
+    { id: 'rules', icon: '📜', tag: 'Правила', title: '📜 Напоминание о правилах', color: '#5865f2', mention: true,
+      text: 'Давайте вместе держать чат уютным:\n• уважайте участников;\n• не спамьте;\n• команды — в канале ``#💻╎команды``.' },
+    { id: 'milestone', icon: '🎊', tag: 'Юбилей', title: '🎊 Нас уже много!', color: '#eb459e', mention: true,
+      text: 'Спасибо, что вы с нами! Сервер растёт, а бот становится ещё интереснее.\nВпереди много нового — оставайтесь! 💜' }
+  ];
+
   var LS_KEY = 'automod.conn.v1';
   var LS_SOUND = 'automod.sound.v1';
   var LS_TAB = 'automod.tab.v1';
+  var LS_ANN_CHANNEL = 'automod.ann.channel.v1';
 
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -846,6 +960,19 @@
   var ticketNotice = '';
   var ticketNoticeType = '';
   var ticketDraft = { mode: 'all', userId: '', channelId: '', count: 1 };
+
+  var announcements = [];
+  var announcementsSha = null;
+  var announcementsLoaded = false;
+  var announcementsLoading = false;
+  var announcementsSending = false;
+  var announcementsNotice = '';
+  var announcementsNoticeType = '';
+  var announcementsSearch = '';
+  var announcementChannelMap = null;
+  var annDraft = { title: '', text: '', color: '#5865f2', mention: true };
+  var cdSearch = '';
+  var cdOnlySet = false;
 
   var locked = false;
   var lockRemain = 0;
@@ -1500,6 +1627,7 @@
       { id: 'cooldowns', icon: '⏱️', title: 'Кулдауны' },
       { id: 'chances', icon: '🎲', title: 'Шансы' },
       { id: 'tickets', icon: '🎟️', title: 'Билеты' },
+      { id: 'announcements', icon: '📣', title: 'Оповещения' },
       { id: 'logs', icon: '📝', title: 'Логи и прочее' },
       { id: 'balances', icon: '🐵', title: 'Балансы' }
     ];
@@ -1687,47 +1815,121 @@
     return Math.min(CD_RANGE_MAX, n);
   }
 
+  function cdItemByName(name) {
+    var items = $$('#guildPanel .cd-item', els.panel || document);
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].dataset.cdItem === name) return items[i];
+    }
+    return null;
+  }
+
+  function applyCooldownValue(name, raw) {
+    if (!draft || !name) return false;
+    var n = cooldownValue(raw);
+    if (isNaN(n)) return false;
+    if (!draft.cooldowns) draft.cooldowns = {};
+    if (n > 0) draft.cooldowns[name] = n;
+    else delete draft.cooldowns[name];
+    var item = cdItemByName(name);
+    if (item) {
+      item.classList.toggle('modified', n > 0);
+      item.dataset.cdVal = n > 0 ? '1' : '0';
+      var txt = item.querySelector('input[data-cd]');
+      if (txt) { txt.value = n ? fmtCooldown(n) : ''; showCooldownError(txt, ''); }
+      var range = item.querySelector('input[data-cd-range]');
+      if (range) range.value = String(cooldownRangeValue(n));
+    }
+    dirty = true;
+    errorText = '';
+    saveNoticeType = '';
+    var stat = $('#cdStat', els.panel);
+    if (stat) stat.textContent = 'Задано кулдаунов: ' + Object.keys(draft.cooldowns).length;
+    updateSaveUi();
+    return true;
+  }
+
+  function filterCooldownRows() {
+    if (!els.panel) return;
+    var q = String(cdSearch || '').trim().toLowerCase();
+    $$('#guildPanel .cd-cat', els.panel).forEach(function (cat) {
+      var any = false;
+      $$('.cd-item', cat).forEach(function (row) {
+        var hay = String(row.dataset.cdSearch || '');
+        var txt = row.querySelector('input[data-cd]');
+        var valText = txt ? String(txt.value || '').trim() : '';
+        var isSet = !!valText && Number(String(valText).replace(',', '.')) > 0;
+        var hide = (!!q && hay.indexOf(q) < 0) || (cdOnlySet && !isSet);
+        row.hidden = hide;
+        if (!hide) any = true;
+      });
+      cat.hidden = !any;
+    });
+  }
+
   function renderCooldownsTab() {
     var groups = groupedCommands();
+    var totalSet = draft && draft.cooldowns ? Object.keys(draft.cooldowns).length : 0;
     var html = groups.map(function (g) {
+      var setCount = 0;
       var rows = g.items.map(function (c) {
         var val = draft.cooldowns ? (draft.cooldowns[c.name] || 0) : 0;
         var shown = fmtCooldown(val);
         var rangeVal = cooldownRangeValue(val);
-        return '<div class="cd-item' + (val > 0 ? ' modified' : '') + '" data-cd-item="' + esc(c.name) + '">' +
+        var searchText = (c.name + ' ' + (c.description || '') + ' ' + (c.icon || '')).toLowerCase();
+        if (val > 0) setCount++;
+        return '<div class="cd-item' + (val > 0 ? ' modified' : '') + '" data-cd-item="' + esc(c.name) + '" data-cd-search="' + esc(searchText) + '" data-cd-val="' + (val > 0 ? '1' : '0') + '">' +
           '<div class="cd-top">' +
             '<span class="ico">' + esc(c.icon) + '</span>' +
             '<span class="cd-name"><span class="cmd">' + esc(c.name) + '</span>' +
-              '<span class="sub">' + esc(c.slash ? '/' + c.name : '') + (c.slash && c.prefix ? ' · ' : '') + (c.prefix ? '!' + c.name : '') + (c.description ? ' — ' + c.description : '') + '</span></span>' +
+              '<span class="sub">' + esc((c.slash ? '/' + c.name : '') + (c.slash && c.prefix ? ' · ' : '') + (c.prefix ? '!' + c.name : '') + (c.description ? ' — ' + c.description : '')) + '</span></span>' +
           '</div>' +
           '<div class="cd-controls">' +
             '<input type="range" class="cd-range" min="0" max="' + CD_RANGE_MAX + '" step="0.1" value="' + esc(String(rangeVal)) + '" data-cd-range="' + esc(c.name) + '" aria-label="Ползунок кулдауна для ' + esc(c.name) + '">' +
-            '<span class="cd-input">' +
-              '<input type="text" inputmode="decimal" autocomplete="off" data-cd="' + esc(c.name) + '" value="' + esc(shown) + '" placeholder="0" aria-label="Кулдаун для ' + esc(c.name) + '">' +
-              '<span class="unit">сек</span>' +
-            '</span>' +
+            '<div class="cd-row2">' +
+              '<button type="button" class="cd-step" data-cd-step="-1" data-cd-name="' + esc(c.name) + '" title="Минус 1 секунда" aria-label="Уменьшить">◀</button>' +
+              '<span class="cd-input">' +
+                '<input type="text" inputmode="decimal" autocomplete="off" data-cd="' + esc(c.name) + '" value="' + esc(shown) + '" placeholder="0" aria-label="Кулдаун для ' + esc(c.name) + '">' +
+                '<span class="unit">сек</span>' +
+              '</span>' +
+              '<button type="button" class="cd-step" data-cd-step="1" data-cd-name="' + esc(c.name) + '" title="Плюс 1 секунда" aria-label="Увеличить">▶</button>' +
+              '<span class="cd-quick">' +
+                '<button type="button" data-cd-set="0" data-cd-name="' + esc(c.name) + '" title="Без кулдауна">0</button>' +
+                '<button type="button" data-cd-set="5" data-cd-name="' + esc(c.name) + '" title="5 секунд">5с</button>' +
+                '<button type="button" data-cd-set="30" data-cd-name="' + esc(c.name) + '" title="30 секунд">30с</button>' +
+                '<button type="button" data-cd-set="60" data-cd-name="' + esc(c.name) + '" title="1 минута">1м</button>' +
+                '<button type="button" data-cd-set="300" data-cd-name="' + esc(c.name) + '" title="5 минут">5м</button>' +
+              '</span>' +
+            '</div>' +
           '</div>' +
         '</div>';
       }).join('');
-      return '<div class="cd-cat" data-cd-cat="' + esc(g.meta.id) + '">' +
-          '<div class="cd-cat-head">' +
+      return '<details class="cd-cat" data-cd-cat="' + esc(g.meta.id) + '"' + (g.meta.id === 'greeting' || setCount > 0 ? ' open' : '') + '>' +
+          '<summary class="cd-cat-head">' +
             '<h3>' + esc(g.meta.icon) + ' ' + esc(g.meta.title) + ' <span class="cd-cat-count">(' + g.items.length + ')</span></h3>' +
-            '<span class="cd-cat-count">' + esc(g.meta.sub) + '</span>' +
-          '</div>' +
+            '<span class="cd-cat-count">' + esc(setCount ? ('вкл: ' + setCount) : g.meta.sub) + '</span>' +
+            '<button type="button" class="btn small ghost cd-cat-reset" data-cd-cat-reset="' + esc(g.meta.id) + '" title="Сбросить кулдауны этой категории">Сбросить</button>' +
+          '</summary>' +
           '<div class="cd-grid">' + rows + '</div>' +
-        '</div>';
+        '</details>';
     }).join('');
 
     return '<div class="tab-panel">' +
       '<section class="card">' +
         '<div class="card-head"><h2>⏱️ Кулдауны команд</h2>' +
           '<div class="ch-actions">' +
+            '<button type="button" class="btn small ghost" data-act="cd-expand">Развернуть все</button>' +
+            '<button type="button" class="btn small ghost" data-act="cd-collapse">Свернуть все</button>' +
             '<button type="button" class="btn small ghost" data-act="cd-none">Сбросить все</button>' +
           '</div>' +
         '</div>' +
-        '<p class="card-sub">Задержка в секундах для каждой команды: после ответа бота команду нельзя вызвать снова этому же участнику, пока не истечёт время. <b>0</b> или пусто — без ограничения. Действует на сервер ' + esc(currentGuildName()) + ' отдельно для каждого участника (и для <code>!команда</code>, и для <code>/команда</code>). Ползунок удобно тянет до 300 с, точное значение (до 86400 с — сутки) впиши в поле рядом.</p>' +
+        '<p class="card-sub">Задержка в секундах для каждой команды: после ответа бота команду нельзя вызвать снова этому же участнику, пока не истечёт время. <b>0</b> или пусто — без ограничения. Действует на сервер ' + esc(currentGuildName()) + ' отдельно для каждого участника (и для <code>!команда</code>, и для <code>/команда</code>). Тяни ползунок до 300 с, жми ◀ ▶ или быстрые кнопки 0 / 5с / 30с / 1м / 5м; точное значение (до 86400 с — сутки) впиши в поле.</p>' +
+        '<div class="cd-toolbar">' +
+          '<input type="text" id="cdSearch" class="cd-search" placeholder="🔎 Поиск команды…" value="' + esc(cdSearch) + '" autocomplete="off">' +
+          '<label class="cd-check"><input type="checkbox" id="cdOnlySet"' + (cdOnlySet ? ' checked' : '') + '> Только с кулдауном</label>' +
+          '<span class="cd-stat" id="cdStat">Задано кулдаунов: ' + totalSet + '</span>' +
+        '</div>' +
         html +
-        '<div class="muted small" style="margin-top:6px">Список команд берётся от самого бота — новые команды появляются здесь автоматически и попадают в свою категорию.</div>' +
+        '<div class="muted small" style="margin-top:6px">Список команд берётся от самого бота — новые команды появляются здесь автоматически и попадают в свою категорию. Нажми на категорию, чтобы свернуть или развернуть её.</div>' +
       '</section>' +
       '</div>';
   }
@@ -1942,6 +2144,304 @@
         notice +
       '</section>' +
       '<section class="card"><div class="card-head"><h2>Последние выдачи</h2></div>' + (history || '<div class="muted small">Выдач ещё не было.</div>') + '</section>' +
+    '</div>';
+  }
+
+  // ---------- announcements tab (announcements.json) ----------
+  function loadAnnouncementChannelMap() {
+    if (announcementChannelMap) return announcementChannelMap;
+    try { announcementChannelMap = JSON.parse(localStorage.getItem(LS_ANN_CHANNEL) || '{}') || {}; }
+    catch (e) { announcementChannelMap = {}; }
+    if (typeof announcementChannelMap !== 'object' || Array.isArray(announcementChannelMap)) announcementChannelMap = {};
+    return announcementChannelMap;
+  }
+
+  function resolvedAnnouncementChannel(guild, channels) {
+    var map = loadAnnouncementChannelMap();
+    var gid = String(selectedGuildId || '');
+    var saved = String(map[gid] || '');
+    if (saved && channels.some(function (c) { return String(c.id) === saved; })) return saved;
+    return defaultTicketChannel(channels);
+  }
+
+  function setAnnouncementChannel(channelId) {
+    var map = loadAnnouncementChannelMap();
+    map[String(selectedGuildId || '')] = String(channelId || '');
+    try { localStorage.setItem(LS_ANN_CHANNEL, JSON.stringify(map)); } catch (e) {}
+  }
+
+  function ensureAnnouncementsLoaded() {
+    if (!conn || announcementsLoaded || announcementsLoading) return;
+    announcementsLoading = true;
+    getFile('announcements.json').then(function (res) {
+      announcementsSha = res.sha;
+      var data = parseJsonSafe(res.text, {});
+      announcements = (data && Array.isArray(data.announcements)) ? data.announcements : [];
+      announcementsLoaded = true;
+      announcementsLoading = false;
+      if (activeTab === 'announcements') renderGuildPanel();
+    }).catch(function (err) {
+      announcementsLoading = false;
+      announcementsNotice = 'Не удалось загрузить историю оповещений: ' + (err && err.message ? err.message : err);
+      announcementsNoticeType = 'error';
+      if (activeTab === 'announcements') renderGuildPanel();
+    });
+  }
+
+  function reloadAnnouncements() {
+    if (!conn || locked) return;
+    announcementsLoaded = false;
+    announcementsLoading = false;
+    announcementsNotice = '';
+    announcementsNoticeType = '';
+    ensureAnnouncementsLoaded();
+  }
+
+  function annColorSafe(color) {
+    var c = String(color || '').trim();
+    return /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#5865f2';
+  }
+
+  function renderDiscordMarkdown(raw) {
+    var s = esc(String(raw == null ? '' : raw));
+    s = s.replace(/```([\s\S]*?)```/g, function (_m, code) {
+      return '<pre class="dc-pre">' + code.replace(/^\n+|\n+$/g, '') + '</pre>';
+    });
+    s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([^_\n]+)__/g, '<u>$1</u>');
+    s = s.replace(/~~([^~\n]+)~~/g, '<s>$1</s>');
+    s = s.replace(/\|\|([^|\n]+)\|\|/g, '<span class="dc-spoiler">$1</span>');
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    s = s.replace(/^### (.+)$/gm, '<h4 class="dc-h">$1</h4>');
+    s = s.replace(/^## (.+)$/gm, '<h3 class="dc-h">$1</h3>');
+    s = s.replace(/^# (.+)$/gm, '<h2 class="dc-h">$1</h2>');
+    s = s.replace(/^&gt; ?(.+)$/gm, '<blockquote>$1</blockquote>');
+    s = s.replace(/\n/g, '<br>');
+    return s;
+  }
+
+  function annPreviewHtml() {
+    var title = String(annDraft.title || '').trim();
+    var text = String(annDraft.text || '').trim();
+    var color = annColorSafe(annDraft.color);
+    var html = '';
+    if (annDraft.mention) html += '<div class="ann-everyone">@everyone</div>';
+    if (!title && !text) {
+      return html + '<div class="ann-placeholder">Напиши заголовок или текст — здесь появится предпросмотр сообщения от имени бота.</div>';
+    }
+    html += '<div class="ann-embed" style="border-left-color:' + esc(color) + '">';
+    if (title) html += '<div class="ann-embed-title">' + esc(title) + '</div>';
+    if (text) html += '<div class="ann-embed-desc">' + renderDiscordMarkdown(text) + '</div>';
+    html += '<div class="ann-embed-footer">ZV-DS · оповещение</div></div>';
+    return html;
+  }
+
+  function updateAnnPreview() {
+    var box = $('#annPreview', els.panel);
+    if (box) box.innerHTML = annPreviewHtml();
+  }
+
+  function currentGuildObj() {
+    var guilds = (repoState && Array.isArray(repoState.guilds)) ? repoState.guilds : [];
+    return guilds.filter(function (g) { return g.id === selectedGuildId; })[0] || null;
+  }
+
+  function pushAnnouncementRequest(title, text, color, mention) {
+    if (!conn || !selectedGuildId || locked || announcementsSending) return;
+    var guild = currentGuildObj();
+    var channels = (guild && Array.isArray(guild.channels)) ? guild.channels : [];
+    var channelId = resolvedAnnouncementChannel(guild, channels);
+    title = String(title == null ? '' : title).trim().slice(0, 256);
+    text = String(text == null ? '' : text).trim().slice(0, 4000);
+    if (!title && !text) {
+      announcementsNotice = 'Введи заголовок или текст сообщения.';
+      announcementsNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+      return;
+    }
+    if (!channelId) {
+      announcementsNotice = 'Сначала выбери канал для оповещений.';
+      announcementsNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+      return;
+    }
+    var item = {
+      id: String(Date.now()) + '-' + Math.floor(Math.random() * 10000),
+      guild_id: String(selectedGuildId),
+      channel_id: String(channelId),
+      title: title,
+      text: text,
+      color: annColorSafe(color),
+      mention_everyone: !!mention,
+      status: 'pending',
+      created_at: new Date().toISOString()
+    };
+    announcementsSending = true;
+    announcementsNotice = 'Отправляю заявку…';
+    announcementsNoticeType = '';
+    renderGuildPanel();
+    getFile('announcements.json').then(function (res) {
+      var data = parseJsonSafe(res.text, {});
+      if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+      var list = Array.isArray(data.announcements) ? data.announcements : [];
+      list.push(item);
+      data.announcements = list.slice(-50);
+      return putFile('announcements.json', JSON.stringify(data, null, 2) + '\n', 'Отправка оповещения с сайта', res.sha).then(function (r2) {
+        if (r2.conflict) throw new Error('файл оповещений одновременно изменён — попробуй ещё раз');
+        announcementsSha = r2.sha;
+        announcements = data.announcements;
+        announcementsLoaded = true;
+      });
+    }).then(function () {
+      announcementsSending = false;
+      announcementsNotice = 'Заявка отправлена: бот отправит оповещение в выбранный канал в течение ~5 секунд.';
+      announcementsNoticeType = 'ok';
+      playSound('ok');
+      renderGuildPanel();
+      setTimeout(function () {
+        if (!conn || locked) return;
+        getFile('announcements.json').then(function (res) {
+          var data = parseJsonSafe(res.text, {});
+          announcements = (data && Array.isArray(data.announcements)) ? data.announcements : [];
+          announcementsSha = res.sha;
+          announcementsLoaded = true;
+          if (activeTab === 'announcements') renderGuildPanel();
+        }).catch(function () {});
+      }, 6500);
+    }).catch(function (err) {
+      announcementsSending = false;
+      announcementsNotice = 'Не отправлено: ' + (err && err.message ? err.message : err);
+      announcementsNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+    });
+  }
+
+  function applyAnnFormat(kind) {
+    var ta = $('#annText', els.panel);
+    if (!ta) return;
+    var start = ta.selectionStart || 0;
+    var end = ta.selectionEnd || 0;
+    var val = ta.value || '';
+    var sel = val.slice(start, end) || 'текст';
+    var ins = sel;
+    if (kind === 'bold') ins = '**' + sel + '**';
+    else if (kind === 'italic') ins = '*' + sel + '*';
+    else if (kind === 'underline') ins = '__' + sel + '__';
+    else if (kind === 'strike') ins = '~~' + sel + '~~';
+    else if (kind === 'code') ins = '`' + sel + '`';
+    else if (kind === 'codeblock') ins = '```\n' + sel + '\n```';
+    else if (kind === 'quote') ins = '> ' + sel.split('\n').join('\n> ');
+    else if (kind === 'spoiler') ins = '||' + sel + '||';
+    else if (kind === 'heading') ins = '### ' + sel;
+    else if (kind === 'list') ins = '• ' + sel.split('\n').join('\n• ');
+    ta.value = val.slice(0, start) + ins + val.slice(end);
+    annDraft.text = ta.value;
+    ta.focus();
+    try { ta.setSelectionRange(start + ins.length, start + ins.length); } catch (e) {}
+    updateAnnPreview();
+  }
+
+  function renderAnnouncementsTab(guild, channels) {
+    if (!draft) return '';
+    ensureAnnouncementsLoaded();
+    var chId = resolvedAnnouncementChannel(guild, channels);
+    if (!announcementChannelMap) loadAnnouncementChannelMap();
+    if (announcementChannelMap[String(selectedGuildId || '')] !== chId) setAnnouncementChannel(chId);
+    var channelOpts = channels.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (String(c.id) === String(chId) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
+    }).join('');
+    var notice = announcementsNotice ? '<div class="ticket-notice ' + esc(announcementsNoticeType || '') + '" id="annNotice">' + esc(announcementsNotice) + '</div>' : '';
+    var q = announcementsSearch.trim().toLowerCase();
+    var cards = ANN_PRESETS.map(function (p) {
+      var hay = (p.title + ' ' + p.text + ' ' + p.tag + ' ' + p.icon).toLowerCase();
+      var hide = !!q && hay.indexOf(q) < 0;
+      return '<div class="ann-card" data-ann-card="' + esc(p.id) + '" data-ann-search="' + esc(hay) + '"' + (hide ? ' hidden' : '') + '>' +
+        '<div class="ann-card-top"><span class="ann-tag">' + esc(p.icon + ' ' + p.tag) + '</span><span class="ann-dot" style="background:' + esc(annColorSafe(p.color)) + '"></span></div>' +
+        '<div class="ann-card-title">' + esc(p.title) + '</div>' +
+        '<div class="ann-card-text">' + esc(p.text) + '</div>' +
+        '<div class="ann-card-actions">' +
+          '<button type="button" class="btn small primary" data-act="ann-send-preset" data-preset="' + esc(p.id) + '"' + (announcementsSending ? ' disabled' : '') + '>📨 Отправить</button>' +
+          '<button type="button" class="btn small ghost" data-act="ann-load-preset" data-preset="' + esc(p.id) + '" title="Вставить в редактор">✏️ В редактор</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+    var hist = (announcements || []).slice(-10).reverse().map(function (a) {
+      var st = String(a.status || 'pending');
+      var badge = st === 'done' ? '<span class="ticket-badge done">отправлено</span>' : (st === 'error' ? '<span class="ticket-badge error">ошибка</span>' : '<span class="ticket-badge pending">ожидает</span>');
+      var label = String(a.title || a.text || 'Без текста').replace(/\s+/g, ' ').trim().slice(0, 70);
+      var who = a.mention_everyone ? ' · @everyone' : '';
+      var err = a.error ? ' <span class="muted small">(' + esc(a.error) + ')</span>' : '';
+      return '<div class="ticket-row-status">📣 ' + esc(label) + who + ' · ' + esc(fmtDate(a.created_at) || '') + badge + err + '</div>';
+    }).join('');
+    var annColors = ['#5865f2', '#23a55a', '#f0b232', '#eb459e', '#ed4245', '#00a8fc'];
+    var curColor = annColorSafe(annDraft.color).toLowerCase();
+    var colorBtns = annColors.map(function (c) {
+      return '<button type="button" title="Цвет ' + c + '" data-ann-color="' + c + '" style="width:22px;height:22px;border-radius:50%;border:2px solid ' + (curColor === c ? '#fff' : 'transparent') + ';background:' + c + ';cursor:pointer;padding:0"></button>';
+    }).join('');
+    return '<div class="tab-panel" id="annPanel">' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>📣 Оповещения от имени бота</h2>' +
+          '<div class="ch-actions"><button type="button" class="btn small ghost" data-act="ann-reload">🔄 Обновить статус</button></div>' +
+        '</div>' +
+        '<p class="card-sub">Выбери канал, куда бот будет отправлять оповещения. Заявка появляется у бота за ~5 секунд. <b>@everyone</b> ставится только у сообщений с включённой галочкой.</p>' +
+        '<div class="ann-channel-row"><label for="annChannel">Канал для оповещений</label><select id="annChannel">' + channelOpts + '</select>' +
+          '<span class="muted small">Бот пишет сюда от своего имени.</span></div>' +
+        notice +
+      '</section>' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>✨ Готовые сообщения</h2><span class="muted small">У всех тег @everyone · ' + ANN_PRESETS.length + ' шт.</span></div>' +
+        '<p class="card-sub">Нажми «📨 Отправить» — сообщение сразу уйдёт в выбранный канал с тегом <code>@everyone</code>. Кнопка «✏️ В редактор» вставляет текст ниже, чтобы поправить под себя.</p>' +
+        '<input type="text" id="annSearch" class="ann-search" placeholder="🔎 Поиск по готовым сообщениям…" value="' + esc(announcementsSearch) + '" autocomplete="off">' +
+        '<div class="ann-grid">' + cards + '</div>' +
+      '</section>' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>✍️ Своё сообщение — как в Discord</h2></div>' +
+        '<p class="card-sub">Заголовок и текст с форматированием Discord: <code>**жирный**</code>, <code>*курсив*</code>, <code>__подчёркнутый__</code>, <code>~~зачёркнутый~~</code>, <code>`код`</code>, <code>```блок кода```</code>, <code>&gt; цитата</code>, <code>||спойлер||</code>, <code># заголовок</code>. Справа — предпросмотр, как это увидят участники.</p>' +
+        '<div class="ann-composer">' +
+          '<div class="ann-editor-col">' +
+            '<label for="annTitle">Заголовок (необязательно)</label>' +
+            '<input type="text" id="annTitle" maxlength="256" placeholder="Например: 🚀 Вышло обновление!" value="' + esc(annDraft.title) + '">' +
+            '<div class="ann-toolbar">' +
+              '<button type="button" data-ann-fmt="bold" title="Жирный"><b>Ж</b></button>' +
+              '<button type="button" data-ann-fmt="italic" title="Курсив"><i>К</i></button>' +
+              '<button type="button" data-ann-fmt="underline" title="Подчёркнутый"><u>Ч</u></button>' +
+              '<button type="button" data-ann-fmt="strike" title="Зачёркнутый"><s>З</s></button>' +
+              '<button type="button" data-ann-fmt="code" title="Код">&lt;/&gt;</button>' +
+              '<button type="button" data-ann-fmt="codeblock" title="Блок кода">▦ код</button>' +
+              '<button type="button" data-ann-fmt="quote" title="Цитата">❝ цитата</button>' +
+              '<button type="button" data-ann-fmt="spoiler" title="Спойлер">▚ спойлер</button>' +
+              '<button type="button" data-ann-fmt="heading" title="Заголовок">H</button>' +
+              '<button type="button" data-ann-fmt="list" title="Список">• список</button>' +
+            '</div>' +
+            '<textarea id="annText" rows="7" maxlength="4000" placeholder="Текст оповещения…">' + esc(annDraft.text) + '</textarea>' +
+            '<div class="ann-meta-row">' +
+              '<label class="ann-color-label">Цвет полоски <input type="color" id="annColor" value="' + esc(annColorSafe(annDraft.color)) + '"></label>' +
+              '<span style="display:inline-flex;gap:4px;align-items:center">' + colorBtns + '</span>' +
+              '<label class="ann-check"><input type="checkbox" id="annMention"' + (annDraft.mention ? ' checked' : '') + '> Тегать @everyone</label>' +
+            '</div>' +
+            '<div class="ann-send-row">' +
+              '<button type="button" class="btn primary" data-act="ann-send"' + (announcementsSending ? ' disabled' : '') + '>📨 Отправить оповещение</button>' +
+              '<button type="button" class="btn ghost small" data-act="ann-clear">Очистить</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ann-preview-col">' +
+            '<div class="muted small">Предпросмотр</div>' +
+            '<div class="ann-preview-msg">' +
+              '<div class="ann-avatar">Z</div>' +
+              '<div class="ann-msg-main">' +
+                '<div class="ann-bot-name">ZV-DS <span class="ann-bot-tag">БОТ</span><span class="ann-time">сегодня</span></div>' +
+                '<div id="annPreview">' + annPreviewHtml() + '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+      '<section class="card"><div class="card-head"><h2>Последние оповещения</h2></div>' + (hist || '<div class="muted small">Оповещений ещё не было.</div>') + '</section>' +
     '</div>';
   }
 
@@ -2228,6 +2728,7 @@
     else if (activeTab === 'cooldowns') content = renderCooldownsTab();
     else if (activeTab === 'chances') content = renderChancesTab();
     else if (activeTab === 'tickets') content = renderTicketsTab(guild, channels);
+    else if (activeTab === 'announcements') content = renderAnnouncementsTab(guild, channels);
     else if (activeTab === 'balances') content = renderBalancesTab(guild);
     else if (activeTab === 'logs') content = renderLogsTab(guild, channels);
     else { activeTab = 'automod'; content = renderAutomodTab(guild, channels); }
@@ -2305,8 +2806,48 @@
   });
 
   els.panel.addEventListener('click', function (e) {
-    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope], [data-block-scope], [data-del-scope], [data-chance-step], [data-ticket-step]') : null;
+    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope], [data-block-scope], [data-del-scope], [data-chance-step], [data-ticket-step], [data-cd-step], [data-cd-set], [data-cd-cat-reset], [data-ann-fmt], [data-ann-color]') : null;
     if (!btn || locked) return;
+    if (btn.dataset.annFmt != null) {
+      applyAnnFormat(btn.dataset.annFmt);
+      playSound('click');
+      return;
+    }
+    if (btn.dataset.annColor != null) {
+      annDraft.color = annColorSafe(btn.dataset.annColor);
+      playSound('click');
+      renderGuildPanel();
+      return;
+    }
+    if (btn.dataset.cdStep != null) {
+      if (!draft) return;
+      var sName = btn.dataset.cdName;
+      var sCur = (draft.cooldowns && draft.cooldowns[sName]) ? draft.cooldowns[sName] : 0;
+      var sNext = Math.max(0, Math.min(CD_MAX, Math.round((sCur + (Number(btn.dataset.cdStep) || 0)) * 10) / 10));
+      applyCooldownValue(sName, sNext);
+      playSound('click');
+      return;
+    }
+    if (btn.dataset.cdSet != null) {
+      if (!draft) return;
+      applyCooldownValue(btn.dataset.cdName, Number(btn.dataset.cdSet) || 0);
+      playSound('click');
+      return;
+    }
+    if (btn.dataset.cdCatReset != null) {
+      if (!draft) return;
+      if (e.preventDefault) e.preventDefault();
+      var catId = btn.dataset.cdCatReset;
+      var gcat = groupedCommands().filter(function (g) { return g.meta.id === catId; })[0];
+      if (!gcat) return;
+      gcat.items.forEach(function (c) { if (draft.cooldowns) delete draft.cooldowns[c.name]; });
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      playSound('click');
+      renderGuildPanel();
+      return;
+    }
     if (btn.dataset.chanceStep != null) {
       if (!draft) return;
       var ck = btn.dataset.chanceKey;
@@ -2377,6 +2918,38 @@
       saveNoticeType = '';
       playSound('click');
       renderGuildPanel();
+    } else if (act === 'cd-expand' || act === 'cd-collapse') {
+      $$('#guildPanel .cd-cat', els.panel).forEach(function (d) { if (d.tagName === 'DETAILS') d.open = act === 'cd-expand'; });
+      playSound('click');
+    } else if (act === 'ann-send') {
+      pushAnnouncementRequest(annDraft.title, annDraft.text, annDraft.color, annDraft.mention);
+    } else if (act === 'ann-send-preset') {
+      var pid = btn.dataset.preset;
+      var pr = ANN_PRESETS.filter(function (x) { return x.id === pid; })[0];
+      if (pr) pushAnnouncementRequest(pr.title, pr.text, pr.color, pr.mention !== false);
+    } else if (act === 'ann-load-preset') {
+      var pid2 = btn.dataset.preset;
+      var pr2 = ANN_PRESETS.filter(function (x) { return x.id === pid2; })[0];
+      if (pr2) {
+        annDraft.title = pr2.title;
+        annDraft.text = pr2.text;
+        annDraft.color = annColorSafe(pr2.color);
+        annDraft.mention = pr2.mention !== false;
+        announcementsNotice = 'Сообщение загружено в редактор — можно поправить и отправить.';
+        announcementsNoticeType = '';
+        playSound('click');
+        renderGuildPanel();
+        var taEl = $('#annText', els.panel);
+        if (taEl && taEl.scrollIntoView) taEl.scrollIntoView({ block: 'center' });
+      }
+    } else if (act === 'ann-clear') {
+      annDraft = { title: '', text: '', color: '#5865f2', mention: true };
+      announcementsNotice = '';
+      announcementsNoticeType = '';
+      playSound('click');
+      renderGuildPanel();
+    } else if (act === 'ann-reload') {
+      reloadAnnouncements();
     } else if (act === 'block-all' || act === 'block-none') {
       if (!draft || !blockChannel) return;
       if (!draft.blocked) draft.blocked = {};
@@ -2448,6 +3021,29 @@
       }
       t.value = String(chanceCurrent(ckey));
       playSound('click');
+      return;
+    }
+    if (t.matches('#cdOnlySet')) {
+      cdOnlySet = !!t.checked;
+      filterCooldownRows();
+      return;
+    }
+    if (t.matches('#annChannel')) {
+      setAnnouncementChannel(t.value || '');
+      announcementsNotice = '';
+      announcementsNoticeType = '';
+      playSound('click');
+      renderGuildPanel();
+      return;
+    }
+    if (t.matches('#annMention')) {
+      annDraft.mention = !!t.checked;
+      updateAnnPreview();
+      return;
+    }
+    if (t.matches('#annColor')) {
+      annDraft.color = annColorSafe(t.value);
+      updateAnnPreview();
       return;
     }
     if (t.matches('#ticketMode')) {
@@ -2554,6 +3150,34 @@
   els.panel.addEventListener('input', function (e) {
     var t = e.target;
     if (!t.matches || !draft || locked) return;
+    if (t.matches('#cdSearch')) {
+      cdSearch = t.value || '';
+      filterCooldownRows();
+      return;
+    }
+    if (t.matches('#annSearch')) {
+      announcementsSearch = t.value || '';
+      var aq = announcementsSearch.trim().toLowerCase();
+      $$('#guildPanel .ann-card', els.panel).forEach(function (card) {
+        card.hidden = !!aq && String(card.dataset.annSearch || '').indexOf(aq) < 0;
+      });
+      return;
+    }
+    if (t.matches('#annTitle')) {
+      annDraft.title = t.value || '';
+      updateAnnPreview();
+      return;
+    }
+    if (t.matches('#annText')) {
+      annDraft.text = t.value || '';
+      updateAnnPreview();
+      return;
+    }
+    if (t.matches('#annColor')) {
+      annDraft.color = annColorSafe(t.value);
+      updateAnnPreview();
+      return;
+    }
     if (t.matches('#balSearch')) {
       balanceSearch = t.value || '';
       var bq = balanceSearch.trim().toLowerCase();
@@ -2607,6 +3231,11 @@
     ticketDraft = { mode: 'all', userId: '', channelId: '', count: 1 };
     ticketNotice = '';
     ticketNoticeType = '';
+    announcementsNotice = '';
+    announcementsNoticeType = '';
+    announcementsSearch = '';
+    cdSearch = '';
+    cdOnlySet = false;
     dirty = false;
     errorText = '';
     saveNoticeType = '';
@@ -2720,7 +3349,7 @@
   try { var s = localStorage.getItem(LS_SOUND); if (s === '0') soundOn = false; } catch (e) { soundOn = true; }
   try {
     var t0 = localStorage.getItem(LS_TAB);
-    if (t0 && ['automod', 'commands', 'cooldowns', 'chances', 'tickets', 'logs', 'balances'].indexOf(t0) >= 0) activeTab = t0;
+    if (t0 && ['automod', 'commands', 'cooldowns', 'chances', 'tickets', 'announcements', 'logs', 'balances'].indexOf(t0) >= 0) activeTab = t0;
   } catch (e) {}
   applySoundUi();
   var saved = null;
