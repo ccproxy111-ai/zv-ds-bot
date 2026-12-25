@@ -14,7 +14,7 @@
       "pee": 6031,
       "poop": 33461,
       "rights": [],
-      "trash": 0,
+      "trash": 1187,
       "weight": 3308,
       "work_level": 1,
       "work_quota": 10
@@ -78,7 +78,7 @@
       "trash": 0,
       "weight": 10600,
       "work_level": 1,
-      "work_quota": 23
+      "work_quota": 24
     },
     "1476936689304998050": {
       "bank": 3369,
