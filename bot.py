@@ -572,12 +572,12 @@ WORK_LEVEL_MAX = 5
 WORK_LEVEL_QUOTA: dict[int, int] = {1: 30, 2: 40, 3: 50, 4: 75, 5: 100}
 WORK_LEVEL_MULT: dict[int, int] = {1: 1, 2: 2, 3: 5, 4: 10, 5: 30}
 
-PROGRESS_INT_KEYS: tuple[str, ...] = ("work_quota", "work_level", "poop", "bank", "jerk", "pee", "burp", "fart", "trash", "weight")
+PROGRESS_INT_KEYS: tuple[str, ...] = ("work_quota", "work_level", "poop", "bank", "jerk", "pee", "burp", "fart", "trash", "weight", "tickets")
 
 
 def _empty_progress_entry() -> dict[str, Any]:
     return {
-        "work_quota": 0, "work_level": 1, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0, "trash": 0, "weight": 0,
+        "work_quota": 0, "work_level": 1, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0, "trash": 0, "weight": 0, "tickets": 0,
         "catchers": [], "lovun_stars": {}, "boosts": {}, "rights": [],
         "catcher_pending": 0.0, "catcher_last": 0.0, "catcher_total": 0,
     }
@@ -884,7 +884,9 @@ def _replace_config(data: Any) -> None:
 
 def attachment_kind(attachment: discord.Attachment) -> str:
     ctype = (attachment.content_type or "").lower()
-    ext = Path(attachment.filename).suffix.lower()
+    name = attachment.filename or ""
+    dot = name.rfind(".")
+    ext = name[dot:].lower() if dot >= 0 else ""
     if ctype == "image/gif" or ext in GIF_EXTS:
         return "gif"
     if ctype.startswith("image/") or ext in IMAGE_EXTS:
@@ -943,6 +945,18 @@ def blocked_commands_for_channel(cfg: dict[str, Any], channel: Any) -> set[str]:
     blocks = cfg.get("blocked_commands") or {}
     names = blocks.get(str(cid)) if cid is not None else None
     return set(names) if isinstance(names, list) else set()
+
+
+def command_blocked_for_channel(cfg: dict[str, Any], channel: Any, name: str) -> bool:
+    """Быстрая проверка одной команды без создания множества (горячий путь on_message)."""
+    cid = channel.parent_id if isinstance(channel, discord.Thread) else getattr(channel, "id", None)
+    if cid is None:
+        return False
+    blocks = cfg.get("blocked_commands") or {}
+    names = blocks.get(str(cid))
+    if not isinstance(names, list):
+        return False
+    return str(name).casefold() in names
 
 
 def delete_commands_for_channel(cfg: dict[str, Any], channel: Any) -> bool:
@@ -1066,9 +1080,10 @@ class AutoModBot(commands.Bot):
             self._commands_synced = True
             for guild in self.guilds:
                 try:
-                    self.tree.copy_global_to(guild=guild)
+                    # Глобальные команды уже синхронизированы в setup_hook (лимит Discord — 100).
+                    # Здесь синхронизируем только guild-команды (лотерейные билеты).
                     await self.tree.sync(guild=guild)
-                    log.info("Слэш-команды синхронизированы для сервера %s", guild.id)
+                    log.info("Гильд-команды синхронизированы для сервера %s", guild.id)
                 except Exception:
                     log.exception("Не удалось синхронизировать команды для сервера %s", guild.id)
         if not getattr(self, "_notice_cleanup_done", False):
@@ -1081,7 +1096,6 @@ class AutoModBot(commands.Bot):
     async def on_guild_join(self, guild: discord.Guild) -> None:
         log.info("Добавлен на сервер %s (%s)", guild.name, guild.id)
         try:
-            self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
         except Exception:
             log.exception("Не удалось синхронизировать команды для сервера %s", guild.id)
@@ -1162,7 +1176,7 @@ def build_command_catalog() -> list[dict[str, Any]]:
             "name": command.name,
             "description": command.short_doc or "",
             "prefix": True,
-            "slash": False,
+            "slash": getattr(command, "app_command", None) is not None,
         }
     for command in bot.tree.get_commands():
         item = catalog.setdefault(
@@ -1231,7 +1245,7 @@ async def state_publish_loop() -> None:
         log.exception("Ошибка публикации состояния в GitHub")
 
 
-@tasks.loop(seconds=120)
+@tasks.loop(seconds=300)
 async def maintenance_loop() -> None:
     try:
         prune_expired_cooldowns()
@@ -1326,17 +1340,20 @@ def suggest_command_name(name: str) -> str | None:
     return None
 
 
+COMMAND_NAME_CHAR_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9]")
+
+
 def parse_command_token(content: str) -> tuple[str, str] | None:
     """Возвращает (префикс, имя_команды) или None."""
     text = (content or "").strip()
     if not text or text[0] not in UNKNOWN_COMMAND_PREFIXES:
         return None
     prefix = text[0]
-    rest = text[1:].strip()
+    rest = text[1:].lstrip()
     if not rest:
         return None
-    name = rest.split()[0]
-    if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", name):
+    name = rest.split(None, 1)[0]
+    if not COMMAND_NAME_CHAR_RE.search(name):
         return None
     return prefix, name
 
@@ -1378,17 +1395,26 @@ async def on_message(message: discord.Message) -> None:
         return
 
     content = message.content or ""
-    if not content.strip() and not message.attachments:
+    stripped = content.strip()
+    if not stripped and not message.attachments:
         return
     parsed = parse_command_token(content)
     guild_cfg = guild_config(message.guild.id)
+    ticket_open = is_ticket_open_text(content)
     # Автоудаление команд в канале: любые сообщения на «!» и «/» удаляем, не отвечаем
     if content[:1] in UNKNOWN_COMMAND_PREFIXES and delete_commands_for_channel(guild_cfg, message.channel):
         await delete_blocked_command_message(message)
         return
     # Заблокированная в этом канале команда: удаляем сообщение и не отвечаем
-    if parsed is not None and parsed[1].casefold() in blocked_commands_for_channel(guild_cfg, message.channel):
+    blocked_name = TICKET_OPEN_COMMAND_NAME if ticket_open else (parsed[1].casefold() if parsed is not None else None)
+    if blocked_name and command_blocked_for_channel(guild_cfg, message.channel, blocked_name):
         await delete_blocked_command_message(message)
+        return
+    # «!билет открыть» / «!билеты открыть» — отдельная команда «билет-открыть»
+    if ticket_open:
+        ctx = await bot.get_context(message)
+        if await check_named_cooldown(ctx, TICKET_OPEN_COMMAND_NAME):
+            await say_open_ticket(ctx)
         return
 
     if content.startswith(bot.command_prefix):
@@ -1407,31 +1433,31 @@ async def on_message(message: discord.Message) -> None:
             return
 
     rules = rules_for_channel(guild_cfg, message.channel)
-    if not any(rules.values()):
-        return
-    reasons = moderation_reasons(message, rules)
-    if not reasons:
-        return
+    if any(rules.values()):
+        reasons = moderation_reasons(message, rules)
+        if reasons:
+            try:
+                await message.delete()
+                deleted = True
+            except discord.NotFound:
+                return
+            except discord.Forbidden:
+                deleted = False
+                log.warning(
+                    "Нет права «Управление сообщениями» в #%s (сервер %s)",
+                    getattr(message.channel, "name", message.channel.id),
+                    message.guild.id,
+                )
+            except discord.HTTPException:
+                deleted = False
+                log.exception("Ошибка при удалении сообщения")
 
-    try:
-        await message.delete()
-        deleted = True
-    except discord.NotFound:
-        return
-    except discord.Forbidden:
-        deleted = False
-        log.warning(
-            "Нет права «Управление сообщениями» в #%s (сервер %s)",
-            getattr(message.channel, "name", message.channel.id),
-            message.guild.id,
-        )
-    except discord.HTTPException:
-        deleted = False
-        log.exception("Ошибка при удалении сообщения")
+            if deleted:
+                asyncio.create_task(notify_author(message))
+            await log_deletion(message, reasons, deleted)
+            return
 
-    if deleted:
-        asyncio.create_task(notify_author(message))
-    await log_deletion(message, reasons, deleted)
+    await maybe_chat_reply(message)
 
 
 def is_notice_thread_name(name: str) -> bool:
@@ -1785,23 +1811,23 @@ def fmt_cooldown_value(seconds: float) -> str:
     return f"{seconds:.1f}".replace(".", ",")
 
 
-async def check_command_cooldown(ctx: commands.Context) -> bool:
-    command = getattr(ctx, "command", None)
+async def check_named_cooldown(ctx: commands.Context, name: str) -> bool:
+    """Проверка и выставление кулдауна по явному имени команды (для составных команд вроде «билет-открыть»)."""
     guild = getattr(ctx, "guild", None)
     user = getattr(ctx, "author", None)
-    if command is None or guild is None or user is None:
+    if guild is None or user is None:
         return True
     if getattr(user, "bot", False):
         return True
     try:
-        seconds = cooldown_get(guild_config(guild.id), command.qualified_name)
+        seconds = cooldown_get(guild_config(guild.id), name)
     except Exception:
-        log.exception("Не удалось прочитать кулдаун команды %s", command.qualified_name)
+        log.exception("Не удалось прочитать кулдаун команды %s", name)
         return True
     if seconds <= 0:
         return True
     now = time.time()
-    left = cooldown_remaining(guild, user.id, command.qualified_name, now)
+    left = cooldown_remaining(guild, user.id, name, now)
     if left > 0:
         text = f"⏳ Команда на кулдауне — попробуй через {format_cooldown_left(left)}."
         interaction = getattr(ctx, "interaction", None)
@@ -1816,9 +1842,16 @@ async def check_command_cooldown(ctx: commands.Context) -> bool:
             except discord.HTTPException:
                 pass
         return False
-    COMMAND_COOLDOWNS[command_cooldown_key(guild, user.id, command.qualified_name)] = now + seconds
+    COMMAND_COOLDOWNS[command_cooldown_key(guild, user.id, name)] = now + seconds
     mark_cooldowns_dirty()
     return True
+
+
+async def check_command_cooldown(ctx: commands.Context) -> bool:
+    command = getattr(ctx, "command", None)
+    if command is None:
+        return True
+    return await check_named_cooldown(ctx, command.qualified_name)
 
 
 if not REMOTE:
@@ -2472,6 +2505,8 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("квиз", "опрос", "❓", "квиз с 4 вариантами ответа — победителю 100–300 обезьянок"),
     ("собрать", "", "🗑️", "собрать мусор (выбор: мусор)"),
     ("мусор", "", "🗑️", "показать мусор и продать его"),
+    ("билет", "билеты", "🎟️", "сколько у тебя лотерейных билетов"),
+    ("билет-открыть", "", "🎟️", "открыть лотерейный билет (3 кнопки, приз до 5 000 обезьянок)"),
     ("магазин", "шоп, магаз", "🛒", "магазин: ловуны, бусты и права"),
     ("ловун", "", "🐾", "ловуны: доход, улучшение и сбор обезьянок"),
     ("бусты", "", "⭐", "твои активные бусты и их статы"),
@@ -2490,9 +2525,9 @@ HELP_PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("🥷 Криминал, дуэль и казино",
      "Кража, ограбление банка, дуэль и казино. Осторожнее с полицией!",
      ("кража", "ограбление", "дуэль", "казино")),
-    ("🗑️ Мусор",
-     "Собирай мусор и сдавай его на обезьянок: 100 г = 10 обезьянок.",
-     ("собрать", "мусор")),
+    ("🗑️ Мусор и 🎟️ билеты",
+     "Собирай мусор и сдавай его на обезьянок: 100 г = 10 обезьянок. С шансом 40% в мусоре найдётся лотерейный билет!",
+     ("собрать", "мусор", "билет", "билет-открыть")),
     ("🛒 Магазин, ловуны, бусты и права",
      "Ловуны приносят обезьянок каждый час, бусты усиливают тебя, права дают личные привилегии.",
      ("магазин", "ловун", "бусты")),
@@ -4140,14 +4175,30 @@ def parse_trash_grams(raw: str) -> int | None:
     return _to_int(text)
 
 
-def build_trash_collect_embed(amount: int, total: int) -> discord.Embed:
-    embed = image_embed("trash", color=TRASH_COLOR)
-    embed.title = "🗑️ Мусор собран!"
-    embed.description = (
+TICKET_DROP_CHANCE = 0.40
+
+
+def build_trash_collect_embed(
+    amount: int,
+    total: int,
+    ticket_found: bool = False,
+    tickets_total: int = 0,
+) -> discord.Embed:
+    embed = image_embed("trash" if not ticket_found else "bilet", color=discord.Color.gold() if ticket_found else TRASH_COLOR)
+    embed.title = "🗑️ Мусор собран! + 🎟️ ЛОТЕРЕЙНЫЙ БИЛЕТ!" if ticket_found else "🗑️ Мусор собран!"
+    description = (
         f"Ты нарыл **{format_trash(amount)}** мусора! 🧹\n"
         f"🗑️ Всего у тебя: **{format_trash(total)}**\n\n"
         f"♻️ Продать: `!мусор продать` — 100 г = 10 обезьянок"
     )
+    if ticket_found:
+        description += (
+            "\n\n# 🎟️✨ ЛОТЕРЕЙНЫЙ БИЛЕТ! ✨🎟️\n"
+            "**ТЕБЕ ПОВЕЗЛО — В МУСОРЕ НАЙДЕН ЛОТЕРЕЙНЫЙ БИЛЕТ!** 🎉🎫\n"
+            f"🎫 Всего билетов у тебя: **{tickets_total}**\n"
+            "👉 **Чтобы открыть билет, напишите `!билет открыть`**"
+        )
+    embed.description = description
     return embed
 
 
@@ -4164,10 +4215,15 @@ def build_trash_view_embed(grams: int) -> discord.Embed:
     return embed
 
 
-def collect_trash(guild_id: int, user_id: int) -> tuple[int, int]:
+def collect_trash(guild_id: int, user_id: int) -> tuple[int, int, bool, int]:
     amount = random.randint(TRASH_MIN_GRAMS, TRASH_MAX_GRAMS)
     total = progress_add(guild_id, user_id, "trash", amount)
-    return amount, total
+    ticket_found = random.random() < TICKET_DROP_CHANCE
+    if ticket_found:
+        tickets_total = progress_add(guild_id, user_id, "tickets", 1)
+    else:
+        tickets_total = int(progress_get(guild_id, user_id).get("tickets", 0) or 0)
+    return amount, total, ticket_found, tickets_total
 
 
 class CollectChoiceView(discord.ui.View):
@@ -4199,9 +4255,11 @@ class CollectChoiceView(discord.ui.View):
             except discord.HTTPException:
                 pass
             return
-        amount, total = collect_trash(guild.id, interaction.user.id)
+        amount, total, ticket_found, tickets_total = collect_trash(guild.id, interaction.user.id)
         self.stop()
-        await interaction.response.edit_message(embed=build_trash_collect_embed(amount, total), view=None)
+        await interaction.response.edit_message(
+            embed=build_trash_collect_embed(amount, total, ticket_found, tickets_total), view=None
+        )
 
 
 async def say_collect(ctx: commands.Context, what_raw: str = "") -> None:
@@ -4228,8 +4286,11 @@ async def say_collect(ctx: commands.Context, what_raw: str = "") -> None:
             allowed_mentions=discord.AllowedMentions.none(),
         )
         return
-    amount, total = collect_trash(ctx.guild.id, ctx.author.id)
-    await ctx.reply(embed=build_trash_collect_embed(amount, total), allowed_mentions=discord.AllowedMentions.none())
+    amount, total, ticket_found, tickets_total = collect_trash(ctx.guild.id, ctx.author.id)
+    await ctx.reply(
+        embed=build_trash_collect_embed(amount, total, ticket_found, tickets_total),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
 
 
 async def say_trash(ctx: commands.Context, action_raw: str = "", amount_raw: str = "") -> None:
@@ -4299,6 +4360,732 @@ async def sobrat_cmd(ctx: commands.Context, *, what: str = "") -> None:
 @app_commands.describe(action="Пусто — показать мусор, «продать» — продать", amount="Сколько грамм продать (пусто — всё)")
 async def musor_cmd(ctx: commands.Context, action: str = "", amount: str = "") -> None:
     await say_trash(ctx, action, amount)
+
+
+# ===================== ЛОТЕРЕЙНЫЕ БИЛЕТЫ =====================
+
+TICKET_OPEN_COMMAND_NAME = "билет-открыть"
+TICKET_OPEN_RE = re.compile(r"^[!/]\s*билеты?\s+открыть(?:\s|$)", re.IGNORECASE)
+
+LOTTERY_WIN_CHANCE = 0.30
+LOTTERY_PRIZES: tuple[tuple[str, int, float], ...] = (
+    ("🐓", 100, 0.60),
+    ("🐵", 250, 0.25),
+    ("🐺", 500, 0.05),
+    ("👾", 1000, 0.02),
+    ("❤️", 2500, 0.01),
+    ("💎", 5000, 0.001),
+)
+LOTTERY_LOSE_CHANCE = 1.0 - LOTTERY_WIN_CHANCE
+LOTTERY_WEIGHT_TOTAL = sum(item[2] for item in LOTTERY_PRIZES)
+
+
+def is_ticket_open_text(content: str) -> bool:
+    return bool(TICKET_OPEN_RE.match((content or "").strip()))
+
+
+def ticket_word(amount: int) -> str:
+    n = abs(int(amount))
+    last2 = n % 100
+    last = n % 10
+    if 11 <= last2 <= 14:
+        return "билетов"
+    if last == 1:
+        return "билет"
+    if 2 <= last <= 4:
+        return "билета"
+    return "билетов"
+
+
+def format_tickets(amount: int) -> str:
+    return f"{int(amount)} {ticket_word(amount)}"
+
+
+def lottery_prizes_text() -> str:
+    return "\n".join(
+        f"{sym}{sym}{sym} — **{format_monkeys(reward)}**"
+        for sym, reward, _weight in LOTTERY_PRIZES
+    )
+
+
+def lottery_draw() -> tuple[list[str], int, bool]:
+    """Разыгрывает билет: (3 эмодзи, приз, выигрыш_ли). Шансы и проигрыш скрыты от игроков."""
+    if random.random() < LOTTERY_WIN_CHANCE:
+        roll = random.random() * LOTTERY_WEIGHT_TOTAL
+        acc = 0.0
+        for sym, reward, weight in LOTTERY_PRIZES:
+            acc += weight
+            if roll < acc:
+                return [sym, sym, sym], int(reward), True
+    symbols = [item[0] for item in LOTTERY_PRIZES]
+    first = random.choice(symbols)
+    second = random.choice([s for s in symbols if s != first])
+    third = random.choice(symbols)
+    combo = [first, second, third]
+    random.shuffle(combo)
+    return combo, 0, False
+
+
+def build_ticket_embed(
+    revealed: list[str | None],
+    status: str = "",
+    tickets_left: int | None = None,
+) -> discord.Embed:
+    embed = image_embed("bilet", color=discord.Color.gold())
+    embed.title = "🎟️ Лотерейный билет"
+    slots = "  ".join(sym if sym else "❓" for sym in revealed)
+    lines = ["**Три слота — три кнопки. Совпадут 3 эмодзи — забирай приз!**"]
+    if status:
+        lines.append("")
+        lines.append(status)
+    embed.description = "\n".join(lines)
+    embed.add_field(name="🔓 Твои слоты", value=slots, inline=True)
+    embed.add_field(name="🎁 Призы", value=lottery_prizes_text(), inline=True)
+    footer = "Открывать слоты может только тот, кто открыл билет"
+    if tickets_left is not None:
+        footer = f"Билетов осталось: {tickets_left} · {footer}"
+    embed.set_footer(text=footer)
+    return embed
+
+
+class TicketView(discord.ui.View):
+    """Лотерейный билет: 3 кнопки-слота, открывать может только владелец билета."""
+
+    def __init__(self, guild: Any, opener: Any) -> None:
+        super().__init__(timeout=600)
+        self.guild = guild
+        self.opener = opener
+        self.symbols, self.reward, self.winner = lottery_draw()
+        self.revealed: list[str | None] = [None, None, None]
+        self.finished = False
+        self.message = None
+        self.buttons: list[discord.ui.Button] = []
+        for index in range(3):
+            button = discord.ui.Button(
+                label=f"❓ Слот {index + 1}",
+                style=discord.ButtonStyle.primary,
+                row=0,
+            )
+            button.callback = self._make_callback(index)
+            self.add_item(button)
+            self.buttons.append(button)
+
+    def _make_callback(self, index: int):
+        async def callback(interaction: discord.Interaction) -> None:
+            await self.handle_open(interaction, index)
+        return callback
+
+    def sync_buttons(self) -> None:
+        for index, button in enumerate(self.buttons):
+            sym = self.revealed[index]
+            if sym is not None:
+                button.label = sym
+                button.disabled = True
+                button.style = discord.ButtonStyle.success
+            else:
+                button.label = f"❓ Слот {index + 1}"
+                button.disabled = False
+                button.style = discord.ButtonStyle.primary
+
+    async def _safe_ephemeral(self, interaction: discord.Interaction, text: str) -> None:
+        try:
+            await interaction.response.send_message(
+                text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
+        except discord.HTTPException:
+            pass
+
+    async def handle_open(self, interaction: discord.Interaction, index: int) -> None:
+        user = getattr(interaction, "user", None)
+        if user is None or int(user.id) != int(self.opener.id):
+            await self._safe_ephemeral(interaction, "🎟️ Это чужой билет! Открой свой: `!билет открыть`.")
+            return
+        if self.finished or self.revealed[index] is not None:
+            await self._safe_ephemeral(interaction, "⌛ Этот слот уже открыт или билет завершён.")
+            return
+        self.revealed[index] = self.symbols[index]
+        shown = [s for s in self.revealed if s is not None]
+        mismatch = len(set(shown)) > 1
+        all_open = all(s is not None for s in self.revealed)
+        won = all_open and not mismatch
+        if mismatch or won:
+            self.finished = True
+            self.stop()
+            final_slots = list(self.symbols)
+            if won:
+                total = balance_add(self.guild.id, self.opener.id, self.reward)
+                status = (
+                    f"🎉 **ВЫИГРЫШ!** 🎉\n"
+                    f"Совпали три эмодзи: {final_slots[0]} {final_slots[1]} {final_slots[2]}\n"
+                    f"🎁 Приз: **+{format_monkeys(self.reward)}**\n"
+                    f"🐵 Баланс: **{format_monkeys(total)}**"
+                )
+                embed = build_ticket_embed(final_slots, status=status)
+            else:
+                status = (
+                    "❌ **Проигрыш!** Эмодзи не совпали.\n"
+                    f"Выпало: {final_slots[0]} {final_slots[1]} {final_slots[2]}\n"
+                    "Билеты выпадают в мусоре: `!собрать мусор`."
+                )
+                embed = build_ticket_embed(final_slots, status=status)
+                embed.color = discord.Color.dark_gray()
+            try:
+                await interaction.response.edit_message(embed=embed, view=None)
+            except discord.HTTPException:
+                if self.message is not None:
+                    try:
+                        await self.message.edit(embed=embed, view=None)
+                    except discord.HTTPException:
+                        pass
+            return
+        self.sync_buttons()
+        embed = build_ticket_embed(self.revealed)
+        try:
+            await interaction.response.edit_message(embed=embed, view=self)
+        except discord.HTTPException:
+            pass
+
+
+async def say_ticket(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    count = int(progress_get(ctx.guild.id, ctx.author.id).get("tickets", 0) or 0)
+    embed = image_embed("bilet", color=discord.Color.gold())
+    embed.title = "🎟️ Твои лотерейные билеты"
+    if count <= 0:
+        embed.description = (
+            "У тебя нет лотерейных билетов.\n"
+            "🧹 Собирай мусор: `!собрать мусор` — там с шансом **40%** найдётся лотерейный билет! 🎫"
+        )
+    else:
+        embed.description = (
+            f"🎫 У тебя **{format_tickets(count)}**.\n\n"
+            "👉 Чтобы открыть билет, напиши `!билет открыть` — откроются 3 кнопки. "
+            "Совпадут 3 эмодзи — получишь приз до **5 000 обезьянок**! 🎁"
+        )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+async def say_open_ticket(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    count = int(progress_get(ctx.guild.id, ctx.author.id).get("tickets", 0) or 0)
+    if count <= 0:
+        await ctx.reply(
+            "🎟️ У тебя нет лотерейных билетов — собирай мусор: `!собрать мусор` (шанс найти билет 40%).",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
+    left = progress_add(ctx.guild.id, ctx.author.id, "tickets", -1)
+    view = TicketView(ctx.guild, ctx.author)
+    embed = build_ticket_embed([None, None, None], tickets_left=left)
+    try:
+        message = await ctx.reply(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        progress_add(ctx.guild.id, ctx.author.id, "tickets", 1)
+        log.exception("Не удалось отправить лотерейный билет")
+        return
+    view.message = message
+
+
+MAIN_GUILD_ID = 1476682023534854256
+MAIN_GUILD = discord.Object(id=MAIN_GUILD_ID)
+
+
+@bot.hybrid_command(name="билет", description="Показать, сколько у тебя лотерейных билетов")
+@app_commands.guilds(MAIN_GUILD)
+async def bilet_cmd(ctx: commands.Context) -> None:
+    await say_ticket(ctx)
+
+
+@bot.hybrid_command(name="билеты", description="Показать, сколько у тебя лотерейных билетов")
+@app_commands.guilds(MAIN_GUILD)
+async def bilety_cmd(ctx: commands.Context) -> None:
+    await say_ticket(ctx)
+
+
+@bot.hybrid_command(name="билет-открыть", description="Открыть лотерейный билет (3 кнопки, приз до 5000 обезьянок)")
+@app_commands.guilds(MAIN_GUILD)
+async def bilet_open_cmd(ctx: commands.Context) -> None:
+    await say_open_ticket(ctx)
+
+
+# ===================== СЛУЧАЙНЫЕ ОТВЕТЫ В ЧАТ =====================
+
+RANDOM_CHAT_REPLY_CHANCE = 0.03
+
+EVERYONE_PING_PHRASES: tuple[str, ...] = (
+    "Я тут",
+    "Чё надо?",
+    "Чё надо",
+    "Пошёл нахуй",
+    "Отъебись",
+    "Ну чё тебе?",
+    "Я здесь",
+    "Звал?",
+    "Чего орёшь?",
+    "Не тегай меня",
+    "Опять пинг?",
+    "Тебе чё, скучно?",
+    "Я тут, чё хотел?",
+    "Да что такое?",
+    "Хватит пинговать",
+    "Я на месте",
+    "Слушаю",
+    "Ну?",
+    "Чё?",
+    "Тегай кого-нибудь другого",
+    "Меня не трогай",
+    "Тише, уши болят",
+    "Кто меня звал?",
+    "Чё за шум?",
+    "По делу или просто так?",
+    "Отстань, я занят",
+    "Ну и чё надо?",
+    "Не пингуй — и я не буду",
+    "Я тут, но не для тебя",
+    "Ещё раз пингнёшь — получишь",
+)
+
+RANDOM_CHAT_PHRASES: tuple[str, ...] = (
+    "Ага, понял",
+    "Понял, принял",
+    "Записал",
+    "Учту",
+    "Согласен",
+    "Полностью согласен",
+    "Твоя правда",
+    "Как скажешь",
+    "Ну ладно",
+    "Ладно, уговорил",
+    "Хорошо, убедил",
+    "Пусть будет так",
+    "Пускай",
+    "Ок",
+    "Окей",
+    "Понятно",
+    "Ясно-понятно",
+    "Всё ясно",
+    "Дошло",
+    "Можно и так",
+    "Ага, конечно",
+    "Верю-верю",
+    "Да-да, поверил",
+    "Ну-ну",
+    "Расскажи это кому-нибудь другому",
+    "Сказки",
+    "Смешно, но нет",
+    "Не смешно",
+    "Ха-ха, очень смешно",
+    "Продолжай",
+    "И что дальше?",
+    "Ну и что?",
+    "И чё?",
+    "Чё-то новенькое",
+    "Старая песня",
+    "Опять ты?",
+    "О, снова ты",
+    "Ну ты и выдал",
+    "Ну и ну",
+    "Вот это поворот",
+    "Ого",
+    "Вау",
+    "Ничего себе",
+    "Нихрена себе",
+    "Да ну нафиг",
+    "Быть не может",
+    "Поверить не могу",
+    "Я аж поперхнулся",
+    "Ну ты даёшь",
+    "Красавчик",
+    "Молодец",
+    "Гений",
+    "Ну ты голова",
+    "Умник",
+    "Остроумно",
+    "Петросян отдыхает",
+    "Юмор уровня бог",
+    "Я посмеялся, честно",
+    "Смешно, я оценил",
+    "Ор",
+    "Жиза",
+    "Жиза, брат",
+    "База",
+    "База сказана",
+    "Реально",
+    "Внатуре",
+    "Именно",
+    "В точку",
+    "Точно",
+    "Согласен на все сто",
+    "Подписываюсь",
+    "Под каждым словом",
+    "Плюс",
+    "Плюсую",
+    "Лайк",
+    "Респект",
+    "Уважение",
+    "Красиво сказано",
+    "Мудро",
+    "Философия",
+    "Серьёзно?",
+    "Ты серьёзно?",
+    "Да ладно?",
+    "Не может быть",
+    "Шок",
+    "Я в шоке",
+    "Вот это да",
+    "Ничего не понял, но интересно",
+    "Я не понял ни слова",
+    "Что ты несёшь?",
+    "Переведи",
+    "На русском можно?",
+    "Чё за бред?",
+    "Бред, но смелый",
+    "Оригинально",
+    "Необычно",
+    "Интересный подход",
+    "Хм, интересно",
+    "Любопытно",
+    "Любопытно, но нет",
+    "Бывает",
+    "И такое бывает",
+    "Жизнь боль",
+    "Такие дела",
+    "Дела...",
+    "Ну дела",
+    "Вот так вот",
+    "Мда...",
+    "Эх...",
+    "Ох...",
+    "Ух...",
+    "Печально",
+    "Грустно",
+    "Сочувствую",
+    "Мои соболезнования",
+    "Держись",
+    "Ты держись там",
+    "Крепись",
+    "Всё будет хорошо",
+    "Прорвёмся",
+    "Не переживай",
+    "Не парься",
+    "Забей",
+    "Забудь",
+    "Плюнь",
+    "Выдохни",
+    "Остынь",
+    "Тише-тише",
+    "Спокойно",
+    "Без паники",
+    "Расслабься",
+    "Хватит ныть",
+    "Не ной",
+    "Нытьё отменяется",
+    "Соберись",
+    "Возьми себя в руки",
+    "Ты сможешь",
+    "У тебя получится",
+    "Верю в тебя",
+    "Молодец, продолжай",
+    "Так держать",
+    "Не сдавайся",
+    "Ещё попытка",
+    "В следующий раз получится",
+    "Повезёт в другой раз",
+    "Не судьба",
+    "Значит, не судьба",
+    "Не в этот раз",
+    "Всё к лучшему",
+    "Что ни делается, всё к лучшему",
+    "Ну и ладно",
+    "И пофиг",
+    "Да и пофиг",
+    "Мне всё равно",
+    "Мне без разницы",
+    "Как хочешь",
+    "Дело твоё",
+    "Твоё дело",
+    "Твоя жизнь",
+    "Тебе виднее",
+    "Вам виднее",
+    "Смотри сам",
+    "Решай сам",
+    "Думай сам",
+    "Ну думай",
+    "А я откуда знаю?",
+    "Откуда мне знать?",
+    "Понятия не имею",
+    "Без понятия",
+    "Понятия не имею, о чём ты",
+    "Спроси у гугла",
+    "Загугли",
+    "Это к гадалке",
+    "Я не экстрасенс",
+    "Я не волшебник",
+    "Я бот, а не оракул",
+    "Я всего лишь бот",
+    "Не ко мне вопрос",
+    "Вопрос не по адресу",
+    "Спроси кого-нибудь другого",
+    "Интересный вопрос",
+    "Хороший вопрос",
+    "Сложный вопрос",
+    "Философский вопрос",
+    "А хрен его знает",
+    "Чёрт его разберёт",
+    "Кто его знает",
+    "Да кто ж его знает",
+    "Загадка",
+    "Тайна, покрытая мраком",
+    "Думаю, да",
+    "Думаю, нет",
+    "Скорее да",
+    "Скорее нет",
+    "Возможно",
+    "Вполне вероятно",
+    "Маловероятно",
+    "Наверное",
+    "Наверное, да",
+    "Наверное, нет",
+    "Может быть",
+    "Всякое бывает",
+    "Пятьдесят на пятьдесят",
+    "Как повезёт",
+    "Как карта ляжет",
+    "Поживём — увидим",
+    "Время покажет",
+    "Посмотрим",
+    "Поглядим",
+    "Ещё посмотрим",
+    "Ну это ты загнул",
+    "Загнул, конечно",
+    "Размечтался",
+    "Мечтать не вредно",
+    "Малыш, это фантастика",
+    "Фантазёр",
+    "Размечтался, ага",
+    "Ага, размечтался",
+    "Ты это брось",
+    "Брось",
+    "Да ну тебя",
+    "Ой, всё",
+    "Всё с тобой ясно",
+    "Всё понятно с тобой",
+    "Диагноз ясен",
+    "Клиника",
+    "Тяжёлый случай",
+    "Случай запущенный",
+    "Безнадёжно",
+    "Безнадёжно, но смело",
+    "Ты в своём репертуаре",
+    "Опять за старое",
+    "Стабильность — признак мастерства",
+    "Верен себе",
+    "Ты не меняешься",
+    "Классика жанра",
+    "Классика",
+    "Это уже было",
+    "Мы это уже проходили",
+    "Дежавю",
+    "Где-то я это уже видел",
+    "Знакомая история",
+    "Знакомая песня",
+    "Старо как мир",
+    "Вечная классика",
+    "И это ты называешь новостью?",
+    "Новости из прошлого",
+    "Сенсация, блин",
+    "Прямо тайна века",
+    "Открытие года",
+    "Ну ты открыл Америку",
+    "Америку открыл",
+    "Капитан Очевидность",
+    "Кэп, ты?",
+    "Спасибо, кэп",
+    "Спасибо за информацию",
+    "Очень ценная информация",
+    "Буду иметь в виду",
+    "Приму к сведению",
+    "Запишу в блокнотик",
+    "Запомню",
+    "Век живи — век учись",
+    "Учиться никогда не поздно",
+    "Наука",
+    "Научный факт",
+    "Доказано",
+    "Британские учёные подтверждают",
+    "Статистика знает всё",
+    "По статистике",
+    "Ага, так тебе и поверили",
+    "Кто тебе сказал?",
+    "С чего ты взял?",
+    "Откуда дровишки?",
+    "Инфа сотка?",
+    "Сомневаюсь",
+    "Сильно сомневаюсь",
+    "Сомнительно",
+    "Очень сомнительно",
+    "Что-то тут нечисто",
+    "Ну-ка, ну-ка",
+    "Так-так-так",
+    "Ага, попался",
+    "Попался!",
+    "Спалился",
+    "Палишься",
+    "Свидетели не дадут соврать",
+    "Я всё видел",
+    "Я всё записал",
+    "Камеры всё записали",
+    "Скриншот уже сделан",
+    "Скриньте это",
+    "Это в мемы",
+    "В цитаты",
+    "В историю",
+    "В учебники",
+    "Гениально, но нет",
+    "Гениально, но опасно",
+    "Талант",
+    "Талантище",
+    "Оратор",
+    "Ну ты и оратор",
+    "Речь толкаешь",
+    "Слова, слова, слова",
+    "Пустые слова",
+    "Красиво поёшь",
+    "Соловей",
+    "Пой, птичка, пой",
+    "Продолжай, мне нравится",
+    "Продолжай, я записываю",
+    "Ещё раз, пожалуйста",
+    "Повтори",
+    "Не расслышал",
+    "Что-что?",
+    "Ась?",
+    "Чего?",
+    "А?",
+    "Э?",
+    "Что?",
+    "Чё?",
+    "Шта?",
+    "Что за вопрос?",
+    "Что за дела?",
+    "Что тут происходит?",
+    "Я пропустил что-то?",
+    "Что я пропустил?",
+    "О чём речь?",
+    "О чём разговор?",
+    "А что случилось?",
+    "Что стряслось?",
+    "Что происходит?",
+    "Кто-нибудь объяснит?",
+    "Мне кто-нибудь объяснит?",
+    "Я один это вижу?",
+    "Я один это читаю?",
+    "Тут всё нормально?",
+    "Тут кто-нибудь есть?",
+    "Эй, народ",
+    "Народ, вы тут?",
+    "Тишина в чате",
+    "Что-то притихли",
+    "Все заняты?",
+    "Живые есть?",
+    "Чат жив?",
+    "Ау",
+    "Эхо",
+    "Тут пусто",
+    "Как в пустыне",
+    "Скучно",
+    "Что-то скучно стало",
+    "Развеселите меня",
+    "Ну и денёк",
+    "Денёк сегодня весёлый",
+    "С утра уже весело",
+    "Пятница, что ли?",
+    "Понедельник — день тяжёлый",
+    "Утро добрым не бывает",
+    "Кофе уже был?",
+    "Пора спать",
+    "Спать хочется",
+    "Я бы поспал",
+    "Перерыв",
+    "Мне бы перерыв",
+    "Отдохни",
+    "Сделай паузу",
+    "Выпей чаю",
+    "Поешь",
+    "Ты поел?",
+    "Попей водички",
+    "Разомнись",
+    "Подыши воздухом",
+    "Проветри голову",
+    "Сходи погуляй",
+    "Отвлекись",
+    "Не сиди в телефоне",
+    "Глаза береги",
+    "Не забудь поесть",
+    "Не забудь поспать",
+    "Живи",
+    "Радуйся жизни",
+    "Всё будет",
+    "Всё получится",
+    "Всё наладится",
+    "Всё идёт по плану",
+    "Так и должно быть",
+    "Это судьба",
+    "Такова жизнь",
+    "Се ля ви",
+    "C'est la vie",
+    "Ну вот и всё",
+    "Вот и всё",
+    "На этом всё",
+    "Тема закрыта",
+    "Вопросов больше нет",
+    "Спасибо, до свидания",
+    "До встречи",
+    "Пока",
+    "Давай",
+    "Бывай",
+    "Удачи",
+    "Хорошего дня",
+)
+
+
+def pick_everyone_ping_phrase() -> str:
+    return random.choice(EVERYONE_PING_PHRASES)
+
+
+def pick_random_chat_phrase() -> str:
+    return random.choice(RANDOM_CHAT_PHRASES)
+
+
+def is_everyone_ping(message: discord.Message) -> bool:
+    content = message.content or ""
+    low = content.lower()
+    return bool(getattr(message, "mention_everyone", False)) or "@everyone" in low or "@here" in low
+
+
+async def maybe_chat_reply(message: discord.Message) -> None:
+    """Иногда отвечает случайной фразой; на @everyone/@here отвечает всегда коротко."""
+    if message.guild is None or getattr(message.author, "bot", False):
+        return
+    content = message.content or ""
+    if not content.strip():
+        return
+    if content[:1] in UNKNOWN_COMMAND_PREFIXES:
+        return
+    if is_everyone_ping(message):
+        phrase = pick_everyone_ping_phrase()
+    elif random.random() < RANDOM_CHAT_REPLY_CHANCE:
+        phrase = pick_random_chat_phrase()
+    else:
+        return
+    try:
+        await message.reply(phrase, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        log.debug("Не удалось ответить случайной фразой", exc_info=True)
 
 
 # ===================== МАГАЗИН: ЛОВУНЫ, БУСТЫ И ПРАВА =====================
