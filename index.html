@@ -523,6 +523,38 @@
   input.cd-invalid { border-color: var(--red) !important; }
   .cd-item.modified .cd-name .cmd { color: #fff; }
   .cd-item.modified { box-shadow: inset 2px 0 0 var(--accent); }
+  .chance-group { border: 1px solid #3f4248; border-radius: 10px; margin-bottom: 10px; background: #2b2d31; overflow: hidden; }
+  .chance-group > summary { cursor: pointer; padding: 12px 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; list-style: none; }
+  .chance-group > summary::-webkit-details-marker { display: none; }
+  .chance-group > summary::after { content: '▸'; margin-left: auto; color: var(--muted); transition: transform .15s; }
+  .chance-group[open] > summary::after { transform: rotate(90deg); }
+  .chance-sub { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .chance-body { padding: 4px 14px 14px; border-top: 1px solid #3f4248; }
+  .chance-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed #3a3d43; }
+  .chance-row:last-child { border-bottom: none; }
+  .chance-row.modified .chance-label { color: #fff; }
+  .chance-row.modified { box-shadow: inset 2px 0 0 var(--accent); }
+  .chance-label { font-size: 14px; }
+  .chance-stepper { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .ch-step { width: 30px; height: 30px; border-radius: 8px; border: 1px solid #4a4d54; background: #313338; color: #fff; cursor: pointer; font-size: 13px; padding: 0; }
+  .ch-step:hover { background: #4e5058; }
+  .chance-stepper input[type=number] { width: 76px; padding: 6px 8px; border-radius: 8px; background: #1e1f22; border: 1px solid #4a4d55; color: #fff; text-align: center; font-size: 14px; }
+  .chance-stepper .unit { color: var(--muted); font-size: 12px; min-width: 14px; }
+  .chance-auto { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .chance-auto b { color: #fff; }
+  .ticket-form { display: grid; gap: 12px; max-width: 640px; }
+  .ticket-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ticket-line[hidden] { display: none; }
+  .ticket-line > label { width: 160px; color: var(--muted); font-size: 13px; }
+  .ticket-line select, .ticket-line input[type=number] { background: #1e1f22; color: #fff; border: 1px solid #4a4d55; border-radius: 8px; padding: 7px 10px; max-width: 420px; }
+  .ticket-row-status { padding: 8px 0; border-bottom: 1px dashed #3a3d43; font-size: 13px; }
+  .ticket-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; margin-left: 6px; }
+  .ticket-badge.pending { background: #3a3b16; color: #f0e68c; }
+  .ticket-badge.done { background: #1d3b24; color: #8ef0a2; }
+  .ticket-badge.error { background: #4a1d1d; color: #ff9b9b; }
+  .ticket-notice { margin: 10px 0; font-size: 13px; }
+  .ticket-notice.ok { color: #8ef0a2; }
+  .ticket-notice.error { color: #ff9b9b; }
 
   /* ---------- Balances tab ---------- */
   .bal-status { font-size: 13px; min-height: 18px; margin: 4px 0 10px; }
@@ -731,6 +763,45 @@
   var CD_RANGE_MAX = 300;
   var CD_MAX = 86400;
 
+  // Команды с шансами: редактируются на вкладке «Шансы» (settings.json → chances)
+  var CHANCE_GROUPS = [
+    { id: 'robbery', icon: '🦹', title: 'Ограбление банка', sub: '«ограбление» / «граба»', auto: 'robbery', fields: [
+      { key: 'robbery_success', label: 'Шанс успеха', unit: '%', def: 25, min: 0, max: 100, step: 1 },
+      { key: 'robbery_fine', label: 'Шанс штрафа', unit: '%', def: 20, min: 0, max: 100, step: 1 }
+    ] },
+    { id: 'steal', icon: '🥷', title: 'Кража', sub: '«кража» / «украсть»', fields: [
+      { key: 'steal_success', label: 'Шанс успешной кражи', unit: '%', def: 30, min: 0, max: 100, step: 1 }
+    ] },
+    { id: 'casino', icon: '🎰', title: 'Казино', sub: '«казино»', fields: [
+      { key: 'casino_win', label: 'Шанс выигрыша', unit: '%', def: 40, min: 0, max: 100, step: 1 },
+      { key: 'casino_police', label: 'Шанс полиции', unit: '%', def: 3.5, min: 0, max: 100, step: 0.5 }
+    ] },
+    { id: 'prediction', icon: '🔮', title: 'Предсказание', sub: '«предсказание»', fields: [
+      { key: 'prediction_bad', label: 'Шанс плохого предсказания', unit: '%', def: 90, min: 0, max: 100, step: 1 }
+    ] },
+    { id: '67', icon: '🖕', title: 'Мем 67', sub: '«67»', fields: [
+      { key: 'six_seven_love', label: 'Шанс доброго «67!»', unit: '%', def: 3, min: 0, max: 100, step: 1 }
+    ] },
+    { id: 'trash', icon: '🗑️', title: 'Сбор мусора', sub: '«собрать мусор» — шанс найти лотерейный билет', fields: [
+      { key: 'ticket_drop', label: 'Шанс найти билет', unit: '%', def: 40, min: 0, max: 100, step: 1 }
+    ] },
+    { id: 'lottery', icon: '🎟️', title: 'Лотерейный билет', sub: '«билет открыть» — шанс выигрыша и веса призов', note: 'Призы делятся пропорционально весам внутри общего шанса выигрыша. Шансы игрокам в билете не показываются.', fields: [
+      { key: 'lottery_win', label: 'Общий шанс выигрыша', unit: '%', def: 30, min: 0, max: 100, step: 1 },
+      { key: 'lottery_weight_0', label: '🐓🐓🐓 — 100 обезьянок (вес)', unit: '', def: 60, min: 0, max: 1000, step: 1 },
+      { key: 'lottery_weight_1', label: '🐵🐵🐵 — 250 обезьянок (вес)', unit: '', def: 25, min: 0, max: 1000, step: 1 },
+      { key: 'lottery_weight_2', label: '🐺🐺🐺 — 500 обезьянок (вес)', unit: '', def: 5, min: 0, max: 1000, step: 1 },
+      { key: 'lottery_weight_3', label: '👾👾👾 — 1000 обезьянок (вес)', unit: '', def: 2, min: 0, max: 1000, step: 1 },
+      { key: 'lottery_weight_4', label: '❤️❤️❤️ — 2500 обезьянок (вес)', unit: '', def: 1, min: 0, max: 1000, step: 1 },
+      { key: 'lottery_weight_5', label: '💎💎💎 — 5000 обезьянок (вес)', unit: '', def: 0.1, min: 0, max: 1000, step: 0.1 }
+    ] },
+    { id: 'duel', icon: '⚔️', title: 'Дуэль', sub: 'шанс попадания на выстреле', fields: [
+      { key: 'duel_hit', label: 'Шанс попадания', unit: '%', def: 50, min: 0, max: 100, step: 1 }
+    ] },
+    { id: 'chat', icon: '💬', title: 'Случайные ответы в чат', sub: 'шанс ответить случайной фразой на обычное сообщение', fields: [
+      { key: 'chat_reply', label: 'Шанс случайного ответа', unit: '%', def: 3, min: 0, max: 100, step: 0.5 }
+    ] }
+  ];
+
   var LS_KEY = 'automod.conn.v1';
   var LS_SOUND = 'automod.sound.v1';
   var LS_TAB = 'automod.tab.v1';
@@ -766,6 +837,15 @@
   var balanceNotice = '';
   var balanceSaving = false;
   var balanceSearch = '';
+
+  var ticketGrants = [];
+  var ticketGrantsSha = null;
+  var ticketGrantsLoaded = false;
+  var ticketGrantsLoading = false;
+  var ticketSending = false;
+  var ticketNotice = '';
+  var ticketNoticeType = '';
+  var ticketDraft = { mode: 'all', userId: '', channelId: '', count: 1 };
 
   var locked = false;
   var lockRemain = 0;
@@ -1201,8 +1281,16 @@
     return groups;
   }
 
+  function chanceValue(v) {
+    var text = String(v == null ? '' : v).trim().replace(',', '.');
+    if (!text) return null;
+    var n = Number(text);
+    if (!isFinite(n) || n < 0) return null;
+    return Math.round(n * 100) / 100;
+  }
+
   function cfgForUi(gid) {
-    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, cooldowns: {}, blocked: {}, delcmd: {} };
+    var cfg = { def: fullRules(null), channels: {}, log_channel_id: null, cooldowns: {}, blocked: {}, delcmd: {}, chances: {} };
     var raw = settings[gid];
     if (!raw || typeof raw !== 'object') return cfg;
     var rawChannels = raw.channels;
@@ -1227,6 +1315,13 @@
     }
     cfg.log_channel_id = raw.log_channel_id != null ? String(raw.log_channel_id) : null;
     cfg.cooldowns = cooldownsFromStored(raw);
+    cfg.chances = {};
+    if (raw.chances && typeof raw.chances === 'object' && !Array.isArray(raw.chances)) {
+      Object.keys(raw.chances).forEach(function (k) {
+        var cv = chanceValue(raw.chances[k]);
+        if (cv != null) cfg.chances[String(k)] = cv;
+      });
+    }
     cfg.blocked = {};
     var rawBlocks = raw.blocked_commands;
     if (rawBlocks && typeof rawBlocks === 'object' && !Array.isArray(rawBlocks)) {
@@ -1257,7 +1352,11 @@
   }
 
   function cfgToStored(cfg) {
-    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, cooldowns: {}, blocked_commands: {}, delete_commands: {} };
+    var out = { 'default': copyRules(cfg.def), channels: {}, log_channel_id: cfg.log_channel_id || null, cooldowns: {}, blocked_commands: {}, delete_commands: {}, chances: {} };
+    Object.keys(cfg.chances || {}).forEach(function (k) {
+      var cv = chanceValue(cfg.chances[k]);
+      if (cv != null) out.chances[String(k)] = cv;
+    });
     Object.keys(cfg.channels).forEach(function (cid) {
       out.channels[String(cid)] = copyRules(cfg.channels[cid]);
     });
@@ -1399,6 +1498,8 @@
       { id: 'automod', icon: '🛡️', title: 'Автомод' },
       { id: 'commands', icon: '⌨️', title: 'Команды' },
       { id: 'cooldowns', icon: '⏱️', title: 'Кулдауны' },
+      { id: 'chances', icon: '🎲', title: 'Шансы' },
+      { id: 'tickets', icon: '🎟️', title: 'Билеты' },
       { id: 'logs', icon: '📝', title: 'Логи и прочее' },
       { id: 'balances', icon: '🐵', title: 'Балансы' }
     ];
@@ -1629,6 +1730,219 @@
         '<div class="muted small" style="margin-top:6px">Список команд берётся от самого бота — новые команды появляются здесь автоматически и попадают в свою категорию.</div>' +
       '</section>' +
       '</div>';
+  }
+
+  // ---------- chances tab (settings.json → chances) ----------
+  function chanceMeta(key) {
+    for (var i = 0; i < CHANCE_GROUPS.length; i++) {
+      for (var j = 0; j < CHANCE_GROUPS[i].fields.length; j++) {
+        if (CHANCE_GROUPS[i].fields[j].key === key) return CHANCE_GROUPS[i].fields[j];
+      }
+    }
+    return null;
+  }
+
+  function chanceCurrent(key) {
+    var meta = chanceMeta(key);
+    if (!meta) return 0;
+    var val = (draft && draft.chances && Object.prototype.hasOwnProperty.call(draft.chances, key)) ? draft.chances[key] : meta.def;
+    var n = Number(val);
+    return isFinite(n) ? n : meta.def;
+  }
+
+  function derivedChanceText(groupId) {
+    if (groupId === 'robbery') {
+      var fail = Math.max(0, 100 - chanceCurrent('robbery_success') - chanceCurrent('robbery_fine'));
+      return 'Шанс провала (авто): <b>' + esc(String(Math.round(fail * 100) / 100)) + '%</b> — остаток от 100%.';
+    }
+    return '';
+  }
+
+  function setChanceValue(key, rawValue, forceReset) {
+    var meta = chanceMeta(key);
+    if (!meta || !draft) return false;
+    var n = chanceValue(rawValue);
+    if (n == null) {
+      if (!forceReset) return false;
+      n = meta.def;
+    }
+    n = Math.max(meta.min, Math.min(meta.max, n));
+    if (!draft.chances) draft.chances = {};
+    if (Math.abs(n - meta.def) < 1e-9) delete draft.chances[key];
+    else draft.chances[key] = n;
+    $$('[data-chance-row="' + key + '"]', els.panel).forEach(function (row) {
+      var inp = row.querySelector('input[data-chance]');
+      if (inp) inp.value = String(n);
+      row.classList.toggle('modified', Math.abs(n - meta.def) >= 1e-9);
+    });
+    var auto = $('[data-chance-auto="robbery"]', els.panel);
+    if (auto) auto.innerHTML = derivedChanceText('robbery');
+    dirty = true;
+    errorText = '';
+    saveNoticeType = '';
+    updateSaveUi();
+    return true;
+  }
+
+  function renderChancesTab() {
+    var groups = CHANCE_GROUPS.map(function (g, gi) {
+      var rows = g.fields.map(function (f) {
+        var val = chanceCurrent(f.key);
+        var modified = Math.abs(val - f.def) >= 1e-9;
+        return '<div class="chance-row' + (modified ? ' modified' : '') + '" data-chance-row="' + esc(f.key) + '">' +
+          '<span class="chance-label">' + esc(f.label) + '</span>' +
+          '<span class="chance-stepper">' +
+            '<button type="button" class="ch-step" data-chance-step="-1" data-chance-key="' + esc(f.key) + '" aria-label="Уменьшить">◀</button>' +
+            '<input type="number" inputmode="decimal" autocomplete="off" data-chance="' + esc(f.key) + '" value="' + esc(String(val)) + '" min="' + esc(String(f.min)) + '" max="' + esc(String(f.max)) + '" step="' + esc(String(f.step)) + '" aria-label="' + esc(f.label) + '">' +
+            '<button type="button" class="ch-step" data-chance-step="1" data-chance-key="' + esc(f.key) + '" aria-label="Увеличить">▶</button>' +
+            (f.unit ? '<span class="unit">' + esc(f.unit) + '</span>' : '') +
+          '</span>' +
+        '</div>';
+      }).join('');
+      if (g.auto) rows += '<div class="chance-auto" data-chance-auto="' + esc(g.auto) + '">' + derivedChanceText(g.auto) + '</div>';
+      return '<details class="chance-group" data-chance-group="' + esc(g.id) + '"' + (gi === 0 ? ' open' : '') + '>' +
+        '<summary><span class="ico">' + g.icon + '</span><b>' + esc(g.title) + '</b><span class="chance-sub">' + esc(g.sub) + '</span></summary>' +
+        '<div class="chance-body">' + rows + (g.note ? '<div class="chance-auto">' + esc(g.note) + '</div>' : '') + '</div>' +
+      '</details>';
+    }).join('');
+    return '<div class="tab-panel">' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>🎲 Шансы команд</h2>' +
+          '<div class="ch-actions"><button type="button" class="btn small ghost" data-act="chances-none">Сбросить все</button></div>' +
+        '</div>' +
+        '<p class="card-sub">Меняй шансы стрелками ◀ ▶ или впиши число в поле — сохраняется кнопкой «Сохранить». Настройки действуют на сервер ' + esc(currentGuildName()) + '. Нажми на заголовок блока, чтобы раскрыть или свернуть его.</p>' +
+        groups +
+      '</section>' +
+      '</div>';
+  }
+
+  // ---------- tickets tab (выдача лотерейных билетов с сайта) ----------
+  function defaultTicketChannel(channels) {
+    for (var i = 0; i < channels.length; i++) {
+      if (String(channels[i].name || '').toLowerCase().indexOf('основной') >= 0) return String(channels[i].id);
+    }
+    return channels.length ? String(channels[0].id) : '';
+  }
+
+  function ensureTicketGrantsLoaded() {
+    if (!conn || ticketGrantsLoaded || ticketGrantsLoading) return;
+    ticketGrantsLoading = true;
+    getFile('ticket_grants.json').then(function (res) {
+      ticketGrantsSha = res.sha;
+      var data = parseJsonSafe(res.text, {});
+      ticketGrants = (data && Array.isArray(data.grants)) ? data.grants : [];
+      ticketGrantsLoaded = true;
+      ticketGrantsLoading = false;
+      if (activeTab === 'tickets') renderGuildPanel();
+    }).catch(function (err) {
+      ticketGrantsLoading = false;
+      ticketNotice = 'Не удалось загрузить историю: ' + (err && err.message ? err.message : err);
+      ticketNoticeType = 'error';
+      if (activeTab === 'tickets') renderGuildPanel();
+    });
+  }
+
+  function reloadTicketGrants() {
+    if (!conn || locked) return;
+    ticketGrantsLoaded = false;
+    ticketGrantsLoading = false;
+    ticketNotice = '';
+    ensureTicketGrantsLoaded();
+  }
+
+  function grantTicketsNow() {
+    if (!conn || !selectedGuildId || locked || ticketSending) return;
+    var mode = ticketDraft.mode === 'user' ? 'user' : 'all';
+    var count = Math.max(1, Math.min(100, Math.round(Number(ticketDraft.count) || 1)));
+    if (mode === 'user' && !ticketDraft.userId) {
+      ticketNotice = 'Сначала выбери пользователя.';
+      ticketNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+      return;
+    }
+    var grant = {
+      id: String(Date.now()) + '-' + Math.floor(Math.random() * 10000),
+      guild_id: String(selectedGuildId),
+      kind: mode,
+      user_id: mode === 'user' ? String(ticketDraft.userId) : null,
+      count: count,
+      channel_id: ticketDraft.channelId ? String(ticketDraft.channelId) : null,
+      status: 'pending',
+      created_at: new Date().toISOString()
+    };
+    ticketSending = true;
+    ticketNotice = 'Отправляю заявку…';
+    ticketNoticeType = '';
+    renderGuildPanel();
+    getFile('ticket_grants.json').then(function (res) {
+      var data = parseJsonSafe(res.text, {});
+      if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+      var list = Array.isArray(data.grants) ? data.grants : [];
+      list.push(grant);
+      data.grants = list.slice(-50);
+      return putFile('ticket_grants.json', JSON.stringify(data, null, 2) + '\n', 'Заявка на выдачу лотерейных билетов', res.sha).then(function (r2) {
+        if (r2.conflict) throw new Error('файл заявок одновременно изменён — попробуй ещё раз');
+        ticketGrantsSha = r2.sha;
+        ticketGrants = data.grants;
+        ticketGrantsLoaded = true;
+      });
+    }).then(function () {
+      ticketSending = false;
+      ticketNotice = mode === 'all'
+        ? 'Заявка отправлена: бот выдаст билеты всем и напишет в канал с @everyone.'
+        : 'Заявка отправлена: бот выдаст билеты выбранному пользователю и отметит его @ник.';
+      ticketNoticeType = 'ok';
+      playSound('ok');
+      renderGuildPanel();
+    }).catch(function (err) {
+      ticketSending = false;
+      ticketNotice = 'Не отправлено: ' + (err && err.message ? err.message : err);
+      ticketNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+    });
+  }
+
+  function renderTicketsTab(guild, channels) {
+    if (!draft) return '';
+    ensureTicketGrantsLoaded();
+    var members = guildMembers(guild);
+    if (!ticketDraft.channelId || !channels.some(function (c) { return String(c.id) === String(ticketDraft.channelId); })) {
+      ticketDraft.channelId = defaultTicketChannel(channels);
+    }
+    if (ticketDraft.mode === 'user' && !members.some(function (m) { return String(m.id) === String(ticketDraft.userId); })) {
+      ticketDraft.userId = members.length ? String(members[0].id) : '';
+    }
+    var channelOpts = channels.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (String(c.id) === String(ticketDraft.channelId) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
+    }).join('');
+    var userOpts = members.map(function (m) {
+      return '<option value="' + esc(m.id) + '"' + (String(m.id) === String(ticketDraft.userId) ? ' selected' : '') + '>@' + esc(m.name) + '</option>';
+    }).join('');
+    var count = Math.max(1, Math.min(100, Math.round(Number(ticketDraft.count) || 1)));
+    var history = (ticketGrants || []).slice(-12).reverse().map(function (g) {
+      var st = String(g.status || 'pending');
+      var badge = st === 'done' ? '<span class="ticket-badge done">выдано</span>' : (st === 'error' ? '<span class="ticket-badge error">ошибка</span>' : '<span class="ticket-badge pending">ожидает</span>');
+      var who = g.kind === 'user' ? ('пользователю <code>' + esc(g.user_id || '?') + '</code>') : 'всем участникам (@everyone)';
+      return '<div class="ticket-row-status">🎟️ ' + esc(String(g.count || 1)) + ' шт. — ' + who + ' · ' + esc(fmtDate(g.created_at) || g.created_at || '') + badge + '</div>';
+    }).join('');
+    var notice = ticketNotice ? '<div class="ticket-notice ' + esc(ticketNoticeType || '') + '">' + esc(ticketNotice) + '</div>' : '';
+    return '<div class="tab-panel">' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>🎟️ Выдать лотерейные билеты</h2></div>' +
+        '<p class="card-sub">Заявка появится у бота за 5 секунд: он начислит билеты и напишет сообщение в выбранный канал. <b>Всем</b> — каждый участник сервера получит билеты, а бот напишет в канал с тегом <code>@everyone</code>. <b>Конкретному пользователю</b> — билет получит только он, а бот напишет «Я выдал … @ник».</p>' +
+        '<div class="ticket-form">' +
+          '<div class="ticket-line"><label for="ticketMode">Кому выдать</label><select id="ticketMode"><option value="all"' + (ticketDraft.mode !== 'user' ? ' selected' : '') + '>Всем участникам сервера (@everyone)</option><option value="user"' + (ticketDraft.mode === 'user' ? ' selected' : '') + '>Конкретному пользователю</option></select></div>' +
+          '<div class="ticket-line" id="ticketUserLine"' + (ticketDraft.mode === 'user' ? '' : ' hidden') + '><label for="ticketUser">Пользователь</label><select id="ticketUser">' + userOpts + '</select></div>' +
+          '<div class="ticket-line"><label>Сколько билетов</label><span class="chance-stepper"><button type="button" class="ch-step" data-ticket-step="-1" aria-label="Уменьшить">◀</button><input id="ticketCount" type="number" min="1" max="100" value="' + esc(String(count)) + '"><button type="button" class="ch-step" data-ticket-step="1" aria-label="Увеличить">▶</button><span class="unit">шт.</span></span></div>' +
+          '<div class="ticket-line"><label for="ticketChannel">Канал для сообщения</label><select id="ticketChannel">' + channelOpts + '</select></div>' +
+          '<div class="ticket-line"><button type="button" class="btn primary" data-act="grant-tickets"' + (ticketSending ? ' disabled' : '') + '>🎟️ Выдать билеты</button><button type="button" class="btn ghost small" data-act="tickets-reload">🔄 Обновить статус</button></div>' +
+        '</div>' +
+        notice +
+      '</section>' +
+      '<section class="card"><div class="card-head"><h2>Последние выдачи</h2></div>' + (history || '<div class="muted small">Выдач ещё не было.</div>') + '</section>' +
+    '</div>';
   }
 
   // ---------- balances tab (site-only editing of monkeys in balances.json) ----------
@@ -1912,6 +2226,8 @@
     var content = '';
     if (activeTab === 'commands') content = renderCommandsTab(guild, channels);
     else if (activeTab === 'cooldowns') content = renderCooldownsTab();
+    else if (activeTab === 'chances') content = renderChancesTab();
+    else if (activeTab === 'tickets') content = renderTicketsTab(guild, channels);
     else if (activeTab === 'balances') content = renderBalancesTab(guild);
     else if (activeTab === 'logs') content = renderLogsTab(guild, channels);
     else { activeTab = 'automod'; content = renderAutomodTab(guild, channels); }
@@ -1989,8 +2305,29 @@
   });
 
   els.panel.addEventListener('click', function (e) {
-    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope], [data-block-scope], [data-del-scope]') : null;
+    var btn = e.target.closest ? e.target.closest('[data-act], [data-scope], [data-block-scope], [data-del-scope], [data-chance-step], [data-ticket-step]') : null;
     if (!btn || locked) return;
+    if (btn.dataset.chanceStep != null) {
+      if (!draft) return;
+      var ck = btn.dataset.chanceKey;
+      var cm = chanceMeta(ck);
+      if (!cm) return;
+      var cdir = Number(btn.dataset.chanceStep) || 0;
+      var cnv = Math.round((chanceCurrent(ck) + cdir * cm.step) * 100) / 100;
+      cnv = Math.max(cm.min, Math.min(cm.max, cnv));
+      setChanceValue(ck, cnv);
+      playSound('click');
+      return;
+    }
+    if (btn.dataset.ticketStep != null) {
+      var tdir = Number(btn.dataset.ticketStep) || 0;
+      var tn = Math.max(1, Math.min(100, (Number(ticketDraft.count) || 1) + tdir));
+      ticketDraft.count = tn;
+      var tcount = $('#ticketCount');
+      if (tcount) tcount.value = String(tn);
+      playSound('click');
+      return;
+    }
     if (btn.dataset.delScope != null) {
       if (btn.dataset.delScope === delChannel) return;
       delChannel = btn.dataset.delScope;
@@ -2078,6 +2415,18 @@
       balanceNotice = '';
       playSound('click');
       renderGuildPanel();
+    } else if (act === 'chances-none') {
+      if (!draft) return;
+      draft.chances = {};
+      dirty = true;
+      errorText = '';
+      saveNoticeType = '';
+      playSound('click');
+      renderGuildPanel();
+    } else if (act === 'grant-tickets') {
+      grantTicketsNow();
+    } else if (act === 'tickets-reload') {
+      reloadTicketGrants();
     } else if (act === 'bal-save') {
       saveBalancesNow();
     } else if (act === 'bal-reload') {
@@ -2090,6 +2439,29 @@
   els.panel.addEventListener('change', function (e) {
     var t = e.target;
     if (!t.matches || !draft || locked) return;
+    if (t.matches('input[data-chance]')) {
+      var ckey = t.dataset.chance;
+      if (!setChanceValue(ckey, t.value, true)) {
+        t.value = String(chanceCurrent(ckey));
+        playSound('error');
+        return;
+      }
+      t.value = String(chanceCurrent(ckey));
+      playSound('click');
+      return;
+    }
+    if (t.matches('#ticketMode')) {
+      ticketDraft.mode = t.value === 'user' ? 'user' : 'all';
+      renderGuildPanel();
+      return;
+    }
+    if (t.matches('#ticketUser')) { ticketDraft.userId = t.value || ''; return; }
+    if (t.matches('#ticketChannel')) { ticketDraft.channelId = t.value || ''; return; }
+    if (t.matches('#ticketCount')) {
+      ticketDraft.count = Math.max(1, Math.min(100, Math.round(Number(t.value) || 1)));
+      t.value = String(ticketDraft.count);
+      return;
+    }
     if (t.matches('input[data-key]')) {
       var key = t.dataset.key;
       var val = t.checked;
@@ -2232,6 +2604,9 @@
     balanceDraft = {};
     balanceNotice = '';
     balanceSearch = '';
+    ticketDraft = { mode: 'all', userId: '', channelId: '', count: 1 };
+    ticketNotice = '';
+    ticketNoticeType = '';
     dirty = false;
     errorText = '';
     saveNoticeType = '';
@@ -2345,7 +2720,7 @@
   try { var s = localStorage.getItem(LS_SOUND); if (s === '0') soundOn = false; } catch (e) { soundOn = true; }
   try {
     var t0 = localStorage.getItem(LS_TAB);
-    if (t0 && ['automod', 'commands', 'cooldowns', 'logs', 'balances'].indexOf(t0) >= 0) activeTab = t0;
+    if (t0 && ['automod', 'commands', 'cooldowns', 'chances', 'tickets', 'logs', 'balances'].indexOf(t0) >= 0) activeTab = t0;
   } catch (e) {}
   applySoundUi();
   var saved = null;
