@@ -162,6 +162,12 @@
       "порнуха": 10
     },
     "blocked_commands": {},
-    "delete_commands": {}
+    "delete_commands": {},
+    "chances": {
+      "casino_police": 5,
+      "robbery_fine": 25,
+      "steal_success": 40,
+      "chat_reply": 4
+    }
   }
 }
