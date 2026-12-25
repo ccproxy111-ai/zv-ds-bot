@@ -143,6 +143,66 @@ def normalize_blocked_commands(raw: Any) -> dict[str, list[str]]:
     return out
 
 
+CHANCE_DEFAULTS: dict[str, float] = {
+    "robbery_success": 25.0,
+    "robbery_fine": 20.0,
+    "steal_success": 30.0,
+    "casino_win": 40.0,
+    "casino_police": 3.5,
+    "prediction_bad": 90.0,
+    "six_seven_love": 3.0,
+    "ticket_drop": 40.0,
+    "lottery_win": 30.0,
+    "duel_hit": 50.0,
+    "chat_reply": 3.0,
+    "lottery_weight_0": 60.0,
+    "lottery_weight_1": 25.0,
+    "lottery_weight_2": 5.0,
+    "lottery_weight_3": 2.0,
+    "lottery_weight_4": 1.0,
+    "lottery_weight_5": 0.1,
+}
+CHANCE_MAX = 100.0
+CHANCE_WEIGHT_MAX = 1000.0
+
+
+def normalize_chances(raw: Any) -> dict[str, float]:
+    """Шансы команд в процентах (настраиваются на сайте в settings.json → chances)."""
+    out: dict[str, float] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        name = str(key).strip()
+        if name not in CHANCE_DEFAULTS:
+            continue
+        try:
+            number = float(str(value).replace(",", "."))
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(number):
+            continue
+        limit = CHANCE_WEIGHT_MAX if name.startswith("lottery_weight_") else CHANCE_MAX
+        out[name] = round(max(0.0, min(limit, number)), 2)
+    return out
+
+
+def chance_get(guild_id: int | None, key: str) -> float:
+    default = CHANCE_DEFAULTS.get(key, 0.0)
+    if guild_id is None:
+        return default
+    try:
+        raw = (guild_config(int(guild_id)).get("chances") or {}).get(key)
+    except Exception:
+        return default
+    if raw is None:
+        return default
+    try:
+        number = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) and number >= 0 else default
+
+
 def normalize_delete_commands(raw: Any) -> dict[str, bool]:
     """Каналы, где любые сообщения на «!» и «/» удаляются без ответа: {channel_id: true}."""
     out: dict[str, bool] = {}
@@ -259,6 +319,7 @@ def normalize_guild(raw: Any) -> dict[str, Any]:
         "cooldowns": normalize_cooldowns(src.get("cooldowns")),
         "blocked_commands": normalize_blocked_commands(src.get("blocked_commands")),
         "delete_commands": normalize_delete_commands(src.get("delete_commands")),
+        "chances": normalize_chances(src.get("chances")),
     }
 
 
@@ -1056,6 +1117,7 @@ class AutoModBot(commands.Bot):
         if REMOTE:
             config_sync_loop.start()
             state_publish_loop.start()
+            ticket_grants_loop.start()
         balances_save_loop.start()
         progress_save_loop.start()
         cooldowns_save_loop.start()
@@ -2307,13 +2369,14 @@ PREDICTIONS_GOOD: tuple[str, ...] = (
 PREDICTION_BAD_CHANCE = 0.9
 
 
-def pick_prediction() -> str:
-    pool = PREDICTIONS_BAD if random.random() < PREDICTION_BAD_CHANCE else PREDICTIONS_GOOD
+def pick_prediction(guild_id: int | None = None) -> str:
+    chance = PREDICTION_BAD_CHANCE if guild_id is None else chance_get(guild_id, "prediction_bad") / 100.0
+    pool = PREDICTIONS_BAD if random.random() < chance else PREDICTIONS_GOOD
     return random.choice(pool)
 
 
 async def say_prediction(ctx: commands.Context) -> None:
-    await ctx.reply(pick_prediction(), embed=image_embed("predskazanie"), allowed_mentions=discord.AllowedMentions.none())
+    await ctx.reply(pick_prediction(ctx.guild.id if ctx.guild else None), embed=image_embed("predskazanie"), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.hybrid_command(name="предсказание", description="Случайное предсказание")
@@ -2777,7 +2840,7 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
-    if random.random() < CASINO_POLICE_CHANCE:
+    if random.random() < chance_get(ctx.guild.id, "casino_police") / 100.0:
         new_balance = balance_add(ctx.guild.id, ctx.author.id, -CASINO_POLICE_FINE, allow_negative=True)
         embed = discord.Embed(
             title="🚔 Полиция! Нелегальное казино",
@@ -2791,7 +2854,7 @@ async def say_casino(ctx: commands.Context, bet_raw: str = "") -> None:
         attach_image(embed, "police")
         await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
         return
-    casino_chance = min(0.99, CASINO_WIN_CHANCE + boost_bonus_for(ctx.guild.id, ctx.author.id, "casino"))
+    casino_chance = min(0.99, chance_get(ctx.guild.id, "casino_win") / 100.0 + boost_bonus_for(ctx.guild.id, ctx.author.id, "casino"))
     win = random.random() < casino_chance
     new_balance = balance_add(ctx.guild.id, ctx.author.id, bet if win else -bet)
     if win:
@@ -3859,7 +3922,7 @@ SIX_SEVEN_LOVE_CHANCE = 0.03
 
 
 async def say_67(ctx: commands.Context) -> None:
-    if random.random() < SIX_SEVEN_LOVE_CHANCE:
+    if random.random() < chance_get(ctx.guild.id if ctx.guild else None, "six_seven_love") / 100.0:
         await ctx.reply("67!", embed=image_embed("67"), allowed_mentions=discord.AllowedMentions.none())
         return
     await ctx.reply(random.choice(SIX_SEVEN_PHRASES), embed=image_embed("67"), allowed_mentions=discord.AllowedMentions.none())
@@ -3911,7 +3974,7 @@ async def say_steal(ctx: commands.Context, target_raw: str = "") -> None:
         attach_image(embed, "krazha")
         await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
         return
-    steal_chance = min(0.95, STEAL_SUCCESS_CHANCE + boost_bonus_for(ctx.guild.id, ctx.author.id, "thief"))
+    steal_chance = min(0.95, chance_get(ctx.guild.id, "steal_success") / 100.0 + boost_bonus_for(ctx.guild.id, ctx.author.id, "thief"))
     if random.random() < steal_chance:
         percent = random.randint(STEAL_MIN_PERCENT, STEAL_MAX_PERCENT)
         amount = min(victim_balance, max(1, round(victim_balance * percent / 100)))
@@ -4218,7 +4281,7 @@ def build_trash_view_embed(grams: int) -> discord.Embed:
 def collect_trash(guild_id: int, user_id: int) -> tuple[int, int, bool, int]:
     amount = random.randint(TRASH_MIN_GRAMS, TRASH_MAX_GRAMS)
     total = progress_add(guild_id, user_id, "trash", amount)
-    ticket_found = random.random() < TICKET_DROP_CHANCE
+    ticket_found = random.random() < chance_get(guild_id, "ticket_drop") / 100.0
     if ticket_found:
         tickets_total = progress_add(guild_id, user_id, "tickets", 1)
     else:
@@ -4408,13 +4471,19 @@ def lottery_prizes_text() -> str:
     )
 
 
-def lottery_draw() -> tuple[list[str], int, bool]:
+def lottery_draw(guild_id: int | None = None) -> tuple[list[str], int, bool]:
     """Разыгрывает билет: (3 эмодзи, приз, выигрыш_ли). Шансы и проигрыш скрыты от игроков."""
-    if random.random() < LOTTERY_WIN_CHANCE:
-        roll = random.random() * LOTTERY_WEIGHT_TOTAL
+    win_chance = LOTTERY_WIN_CHANCE if guild_id is None else chance_get(guild_id, "lottery_win") / 100.0
+    weights = [
+        item[2] if guild_id is None else chance_get(guild_id, f"lottery_weight_{index}")
+        for index, item in enumerate(LOTTERY_PRIZES)
+    ]
+    total = sum(weight for weight in weights if weight > 0)
+    if total > 0 and random.random() < win_chance:
+        roll = random.random() * total
         acc = 0.0
-        for sym, reward, weight in LOTTERY_PRIZES:
-            acc += weight
+        for (sym, reward, _weight), weight in zip(LOTTERY_PRIZES, weights):
+            acc += max(0.0, weight)
             if roll < acc:
                 return [sym, sym, sym], int(reward), True
     symbols = [item[0] for item in LOTTERY_PRIZES]
@@ -4438,7 +4507,7 @@ class TicketView(discord.ui.LayoutView):
         self.guild = guild
         self.opener = opener
         self.tickets_left = tickets_left
-        self.symbols, self.reward, self.winner = lottery_draw()
+        self.symbols, self.reward, self.winner = lottery_draw(getattr(guild, "id", None))
         self.revealed: list[str | None] = [None, None, None]
         self.finished = False
         self.won: bool | None = None
@@ -4600,6 +4669,117 @@ async def say_open_ticket(ctx: commands.Context) -> None:
         log.exception("Не удалось отправить лотерейный билет")
         return
     view.message = message
+
+
+# ===================== ВЫДАЧА ЛОТЕРЕЙНЫХ БИЛЕТОВ С САЙТА =====================
+
+TICKET_GRANTS_PATH = os.getenv("TICKET_GRANTS_PATH", "ticket_grants.json").strip() or "ticket_grants.json"
+
+
+def _grant_channel(guild: discord.Guild, channel_id: Any) -> discord.TextChannel | None:
+    cid = _to_int(channel_id)
+    if cid is not None:
+        ch = guild.get_channel(cid)
+        if isinstance(ch, discord.TextChannel):
+            return ch
+    for ch in getattr(guild, "text_channels", []) or []:
+        if "основной" in (getattr(ch, "name", "") or "").lower():
+            return ch
+    system = getattr(guild, "system_channel", None)
+    if isinstance(system, discord.TextChannel):
+        return system
+    channels = list(getattr(guild, "text_channels", []) or [])
+    return channels[0] if channels else None
+
+
+async def apply_ticket_grant(guild: Any, grant: dict[str, Any]) -> bool:
+    """Выдаёт билеты по заявке с сайта и пишет сообщение в канал. Возвращает успех."""
+    kind = str(grant.get("kind") or "").strip().lower()
+    count = max(1, min(100, _to_int(grant.get("count")) or 1))
+    channel = _grant_channel(guild, grant.get("channel_id"))
+    if kind == "all":
+        recipients = [m for m in getattr(guild, "members", []) or [] if not getattr(m, "bot", False)]
+        if not recipients:
+            return False
+        for member in recipients:
+            progress_add(guild.id, member.id, "tickets", count)
+        if channel is not None:
+            await channel.send(
+                f"@everyone 🎟️ **Я выдал всем по {format_tickets(count)}!**\n"
+                "Открыть: `!билет открыть` — совпадут 3 эмодзи, и получишь приз до 5 000 обезьянок!",
+                allowed_mentions=discord.AllowedMentions(everyone=True),
+            )
+        return True
+    if kind == "user":
+        user_id = _to_int(grant.get("user_id"))
+        if not user_id:
+            return False
+        member = guild.get_member(user_id)
+        if member is None:
+            fetch = getattr(guild, "fetch_member", None)
+            if fetch is not None:
+                try:
+                    member = await fetch(user_id)
+                except Exception:
+                    member = None
+        if member is None or getattr(member, "bot", False):
+            return False
+        progress_add(guild.id, member.id, "tickets", count)
+        if channel is not None:
+            await channel.send(
+                f"🎟️ Я выдал {format_tickets(count)} {member.mention}!",
+                allowed_mentions=discord.AllowedMentions(users=True),
+            )
+        return True
+    return False
+
+
+async def process_pending_ticket_grants() -> bool:
+    if bot.store is None or not bot.is_ready():
+        return False
+    text, sha, _etag, _not_modified = await bot.store.get_file(TICKET_GRANTS_PATH)
+    if not text:
+        return False
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        log.error("%s содержит некорректный JSON", TICKET_GRANTS_PATH)
+        return False
+    grants = data.get("grants") if isinstance(data, dict) else None
+    if not isinstance(grants, list):
+        return False
+    changed = False
+    for grant in grants:
+        if not isinstance(grant, dict) or grant.get("status") != "pending":
+            continue
+        guild_id = _to_int(grant.get("guild_id"))
+        guild = bot.get_guild(guild_id) if guild_id else None
+        ok = False
+        if guild is not None:
+            try:
+                ok = await apply_ticket_grant(guild, grant)
+            except Exception:
+                log.exception("Не удалось выдать билеты по заявке с сайта")
+        grant["status"] = "done" if ok else "error"
+        grant["processed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        changed = True
+    if changed:
+        data["grants"] = grants[-50:]
+        await bot.store.put_file(
+            TICKET_GRANTS_PATH,
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            "Выдача лотерейных билетов с сайта",
+            sha,
+        )
+    return changed
+
+
+@tasks.loop(seconds=5)
+async def ticket_grants_loop() -> None:
+    try:
+        await process_pending_ticket_grants()
+    except Exception:
+        log.exception("Ошибка проверки выдач лотерейных билетов")
 
 
 MAIN_GUILD_ID = 1476682023534854256
@@ -5090,7 +5270,7 @@ async def maybe_chat_reply(message: discord.Message) -> None:
         return
     if is_everyone_ping(message):
         phrase = pick_everyone_ping_phrase()
-    elif random.random() < RANDOM_CHAT_REPLY_CHANCE:
+    elif random.random() < chance_get(message.guild.id, "chat_reply") / 100.0:
         phrase = pick_random_chat_phrase()
     else:
         return
@@ -6267,8 +6447,13 @@ async def say_robbery(ctx: commands.Context) -> None:
     guild_id = ctx.guild.id
     user_id = ctx.author.id
     robber_bonus = boost_bonus_for(guild_id, user_id, "thief")
-    success_chance = min(0.95, ROBBERY_SUCCESS_CHANCE + robber_bonus)
-    fail_chance = max(0.0, ROBBERY_FAIL_CHANCE - robber_bonus)
+    base_success = chance_get(guild_id, "robbery_success") / 100.0
+    base_fine = chance_get(guild_id, "robbery_fine") / 100.0
+    if base_success + base_fine > 1.0:
+        base_fine = max(0.0, 1.0 - base_success)
+    base_fail = max(0.0, 1.0 - base_success - base_fine)
+    success_chance = min(0.95, base_success + robber_bonus)
+    fail_chance = max(0.0, base_fail - robber_bonus)
     if roll < success_chance:
         amount = random.randint(ROBBERY_SUCCESS_MIN, ROBBERY_SUCCESS_MAX)
         new_balance = balance_add(guild_id, user_id, amount)
@@ -6760,7 +6945,7 @@ DUEL_BUSY: set[tuple[int, int]] = set()
 
 def duel_hit_chance(guild_id: int, user_id: int) -> float:
     """Шанс попадания на выстреле: 50% + бонус «Меткий стрелок»."""
-    return min(1.0, DUEL_BASE_HIT_CHANCE + boost_bonus_for(guild_id, user_id, "sniper"))
+    return min(1.0, chance_get(guild_id, "duel_hit") / 100.0 + boost_bonus_for(guild_id, user_id, "sniper"))
 
 
 def _duel_name(member: Any) -> str:
