@@ -4426,66 +4426,80 @@ def lottery_draw() -> tuple[list[str], int, bool]:
     return combo, 0, False
 
 
-def build_ticket_embed(
-    revealed: list[str | None],
-    status: str = "",
-    tickets_left: int | None = None,
-) -> discord.Embed:
-    embed = image_embed("bilet", color=discord.Color.gold())
-    embed.title = "🎟️ Лотерейный билет"
-    slots = "  ".join(sym if sym else "❓" for sym in revealed)
-    lines = ["**Три слота — три кнопки. Совпадут 3 эмодзи — забирай приз!**"]
-    if status:
-        lines.append("")
-        lines.append(status)
-    embed.description = "\n".join(lines)
-    embed.add_field(name="🔓 Твои слоты", value=slots, inline=True)
-    embed.add_field(name="🎁 Призы", value=lottery_prizes_text(), inline=True)
-    footer = "Открывать слоты может только тот, кто открыл билет"
-    if tickets_left is not None:
-        footer = f"Билетов осталось: {tickets_left} · {footer}"
-    embed.set_footer(text=footer)
-    return embed
+def ticket_prizes_block() -> str:
+    return "### 🎁 Призы\n" + lottery_prizes_text()
 
 
-class TicketView(discord.ui.View):
-    """Лотерейный билет: 3 кнопки-слота, открывать может только владелец билета."""
+class TicketView(discord.ui.LayoutView):
+    """Лотерейный билет на Components V2: у каждого слота своя кнопка справа, призы — отдельным блоком."""
 
-    def __init__(self, guild: Any, opener: Any) -> None:
+    def __init__(self, guild: Any, opener: Any, tickets_left: int | None = None) -> None:
         super().__init__(timeout=600)
         self.guild = guild
         self.opener = opener
+        self.tickets_left = tickets_left
         self.symbols, self.reward, self.winner = lottery_draw()
         self.revealed: list[str | None] = [None, None, None]
         self.finished = False
+        self.won: bool | None = None
+        self.status = ""
         self.message = None
         self.buttons: list[discord.ui.Button] = []
-        for index in range(3):
-            button = discord.ui.Button(
-                label=f"❓ Слот {index + 1}",
-                style=discord.ButtonStyle.primary,
-                row=0,
-            )
-            button.callback = self._make_callback(index)
-            self.add_item(button)
-            self.buttons.append(button)
+        self.uid = f"{int(time.time() * 1000) % 10_000_000}{random.randint(1000, 9999)}"
+        self._build()
+
+    def _build(self) -> None:
+        self.clear_items()
+        self.buttons = []
+        accent = discord.Color.gold()
+        if self.finished:
+            accent = discord.Color.green() if self.won else discord.Color.dark_gray()
+        container = discord.ui.Container(accent_colour=accent)
+        container.add_item(discord.ui.TextDisplay(
+            "# 🎟️ Лотерейный билет\n"
+            "**Три слота — три кнопки справа. Совпадут 3 эмодзи — забирай приз!**"
+        ))
+        if self.status:
+            container.add_item(discord.ui.TextDisplay(self.status))
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay("### 🔓 Твои слоты"))
+        if self.finished:
+            slot_lines = [
+                f"**Слот {index + 1}** — {self.symbols[index]}" for index in range(3)
+            ]
+            container.add_item(discord.ui.TextDisplay("\n".join(slot_lines)))
+        else:
+            for index in range(3):
+                sym = self.revealed[index]
+                text = f"**Слот {index + 1}** — " + (f"{sym}" if sym else "❓ не открыт")
+                if sym is not None:
+                    button = discord.ui.Button(
+                        label=str(sym),
+                        style=discord.ButtonStyle.success,
+                        disabled=True,
+                        custom_id=f"ticket:{self.uid}:{index}",
+                    )
+                else:
+                    button = discord.ui.Button(
+                        label="❓ Открыть",
+                        style=discord.ButtonStyle.primary,
+                        custom_id=f"ticket:{self.uid}:{index}",
+                    )
+                button.callback = self._make_callback(index)
+                self.buttons.append(button)
+                container.add_item(discord.ui.Section(discord.ui.TextDisplay(text), accessory=button))
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(ticket_prizes_block()))
+        footer = "Открывать слоты может только тот, кто открыл билет"
+        if self.tickets_left is not None:
+            footer = f"Билетов осталось: {self.tickets_left} · {footer}"
+        container.add_item(discord.ui.TextDisplay("-# " + footer))
+        self.add_item(container)
 
     def _make_callback(self, index: int):
         async def callback(interaction: discord.Interaction) -> None:
             await self.handle_open(interaction, index)
         return callback
-
-    def sync_buttons(self) -> None:
-        for index, button in enumerate(self.buttons):
-            sym = self.revealed[index]
-            if sym is not None:
-                button.label = sym
-                button.disabled = True
-                button.style = discord.ButtonStyle.success
-            else:
-                button.label = f"❓ Слот {index + 1}"
-                button.disabled = False
-                button.style = discord.ButtonStyle.primary
 
     async def _safe_ephemeral(self, interaction: discord.Interaction, text: str) -> None:
         try:
@@ -4510,38 +4524,37 @@ class TicketView(discord.ui.View):
         won = all_open and not mismatch
         if mismatch or won:
             self.finished = True
+            self.won = bool(won)
             self.stop()
             final_slots = list(self.symbols)
             if won:
                 total = balance_add(self.guild.id, self.opener.id, self.reward)
-                status = (
-                    f"🎉 **ВЫИГРЫШ!** 🎉\n"
+                self.status = (
+                    "# 🎉 ВЫИГРЫШ!\n"
                     f"Совпали три эмодзи: {final_slots[0]} {final_slots[1]} {final_slots[2]}\n"
                     f"🎁 Приз: **+{format_monkeys(self.reward)}**\n"
                     f"🐵 Баланс: **{format_monkeys(total)}**"
                 )
-                embed = build_ticket_embed(final_slots, status=status)
             else:
-                status = (
-                    "❌ **Проигрыш!** Эмодзи не совпали.\n"
+                self.status = (
+                    "# ❌ Проигрыш!\n"
+                    "Эмодзи не совпали.\n"
                     f"Выпало: {final_slots[0]} {final_slots[1]} {final_slots[2]}\n"
                     "Билеты выпадают в мусоре: `!собрать мусор`."
                 )
-                embed = build_ticket_embed(final_slots, status=status)
-                embed.color = discord.Color.dark_gray()
+            self._build()
             try:
-                await interaction.response.edit_message(embed=embed, view=None)
+                await interaction.response.edit_message(view=self)
             except discord.HTTPException:
                 if self.message is not None:
                     try:
-                        await self.message.edit(embed=embed, view=None)
+                        await self.message.edit(view=self)
                     except discord.HTTPException:
                         pass
             return
-        self.sync_buttons()
-        embed = build_ticket_embed(self.revealed)
+        self._build()
         try:
-            await interaction.response.edit_message(embed=embed, view=self)
+            await interaction.response.edit_message(view=self)
         except discord.HTTPException:
             pass
 
@@ -4579,10 +4592,9 @@ async def say_open_ticket(ctx: commands.Context) -> None:
         )
         return
     left = progress_add(ctx.guild.id, ctx.author.id, "tickets", -1)
-    view = TicketView(ctx.guild, ctx.author)
-    embed = build_ticket_embed([None, None, None], tickets_left=left)
+    view = TicketView(ctx.guild, ctx.author, tickets_left=left)
     try:
-        message = await ctx.reply(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+        message = await ctx.reply(view=view, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
         progress_add(ctx.guild.id, ctx.author.id, "tickets", 1)
         log.exception("Не удалось отправить лотерейный билет")
