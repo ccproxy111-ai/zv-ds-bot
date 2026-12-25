@@ -32,6 +32,16 @@
       "status": "done",
       "created_at": "2026-12-25T16:33:35.374Z",
       "processed_at": "2026-12-25T16:33:42+00:00"
+    },
+    {
+      "id": "1798240555261-9005",
+      "guild_id": "1476682023534854256",
+      "kind": "all",
+      "user_id": null,
+      "count": 1,
+      "channel_id": "1476683944257654894",
+      "status": "pending",
+      "created_at": "2026-12-25T23:15:55.261Z"
     }
   ]
 }
