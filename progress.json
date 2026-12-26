@@ -328,9 +328,9 @@
       "bank": 0,
       "boosts": {},
       "burp": 3,
-      "catcher_last": 1798243624.3388906,
-      "catcher_pending": 36.05788153065787,
-      "catcher_total": 0,
+      "catcher_last": 1798243629.4192286,
+      "catcher_pending": 0.06070394065856988,
+      "catcher_total": 36,
       "catchers": [
         "petukh"
       ],
