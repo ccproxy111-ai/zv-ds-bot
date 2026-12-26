@@ -940,6 +940,330 @@ async def progress_save_loop() -> None:
         log.exception("Ошибка сохранения прогресса")
 
 
+# ===================== БИЗНЕСЫ =====================
+
+BUSINESS_MAX_STARS = 5
+BUSINESS_PRICE = 100_000
+BUSINESS_NAME_MAX = 40
+BUSINESS_LEVEL_INCOME: tuple[int, ...] = (100, 500, 1_000, 5_000, 10_000)
+BUSINESS_UPGRADE_PRICES: tuple[int, ...] = (250_000, 500_000, 750_000, 1_000_000)
+BUSINESS_ITEMS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "pizza", "emoji": "🍕", "name": "Пицца",
+        "desc": "Классическая пиццерия — от забегаловки у дороги до мега ресторана.",
+        "careers": ("Забегаловка", "Пиццерия", "Ресторан", "Сеть ресторанов", "Мега ресторан"),
+    },
+    {
+        "id": "taxi", "emoji": "🚕", "name": "Такси",
+        "desc": "Городское такси — от частного извозчика до мега такси-империи.",
+        "careers": ("Бомбила", "Диспетчерская", "Таксопарк", "Транспортная компания", "Мега такси-империя"),
+    },
+    {
+        "id": "pool", "emoji": "🏊", "name": "Бассейн",
+        "desc": "Водный бизнес — от надувного бассейна во дворе до мега аквакурорта.",
+        "careers": ("Надувной бассейн", "Дворовый бассейн", "Спорткомплекс", "Аквапарк", "Мега аквакурорт"),
+    },
+    {
+        "id": "barber", "emoji": "💈", "name": "Барбершоп",
+        "desc": "Стильный бизнес — от кресла у подъезда до мега бьюти-холдинга.",
+        "careers": ("Кресло у подъезда", "Барбершоп", "Салон красоты", "Сеть салонов", "Мега бьюти-холдинг"),
+    },
+)
+BUSINESS_BY_ID: dict[str, dict[str, Any]] = {item["id"]: item for item in BUSINESS_ITEMS}
+
+BUSINESSES_PATH = os.getenv("BUSINESSES_PATH", "businesses.json").strip() or "businesses.json"
+BUSINESSES_LOCAL_PATH = Path(os.getenv("BUSINESSES_LOCAL_PATH", "data/businesses.json"))
+BUSINESSES: dict[str, dict[str, dict[str, Any]]] = {}
+BUSINESSES_SHA: str | None = None
+BUSINESSES_ETAG: str | None = None
+BUSINESSES_DIRTY = False
+BUSINESSES_VERSION = 0
+BUSINESSES_LOADED = not REMOTE
+
+
+def normalize_businesses(raw: Any) -> dict[str, dict[str, dict[str, Any]]]:
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for gid, users in raw.items():
+        if not isinstance(users, dict):
+            continue
+        clean: dict[str, dict[str, Any]] = {}
+        for uid, entry in users.items():
+            if not isinstance(entry, dict):
+                continue
+            biz_id = str(entry.get("type") or entry.get("id") or "").strip()
+            if biz_id not in BUSINESS_BY_ID:
+                continue
+            name = " ".join(str(entry.get("name") or "").split())[:BUSINESS_NAME_MAX]
+            if not name:
+                name = BUSINESS_BY_ID[biz_id]["name"]
+            level = max(1, min(BUSINESS_MAX_STARS, _to_int(entry.get("level")) or 1))
+            try:
+                accrued = float(entry.get("accrued") or 0.0)
+            except (TypeError, ValueError):
+                accrued = 0.0
+            if not math.isfinite(accrued) or accrued < 0:
+                accrued = 0.0
+            try:
+                last = float(entry.get("last") or 0.0)
+            except (TypeError, ValueError):
+                last = 0.0
+            if not math.isfinite(last) or last < 0:
+                last = 0.0
+            total = max(0, _to_int(entry.get("total")) or 0)
+            clean[str(uid)] = {
+                "type": biz_id,
+                "name": name,
+                "level": level,
+                "accrued": round(accrued, 6),
+                "last": last,
+                "total": total,
+            }
+        if clean:
+            out[str(gid)] = clean
+    return out
+
+
+def load_local_businesses() -> None:
+    BUSINESSES.clear()
+    try:
+        if not BUSINESSES_LOCAL_PATH.exists():
+            return
+        data = json.loads(BUSINESSES_LOCAL_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        log.warning("Не удалось прочитать %s, бизнесы начинаю с пустых", BUSINESSES_LOCAL_PATH)
+        return
+    BUSINESSES.update(normalize_businesses(data))
+
+
+def save_local_businesses() -> bool:
+    if REMOTE:
+        return False
+    try:
+        BUSINESSES_LOCAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = BUSINESSES_LOCAL_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(BUSINESSES, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8")
+        tmp.replace(BUSINESSES_LOCAL_PATH)
+        return True
+    except OSError:
+        log.exception("Не удалось сохранить локальные бизнесы в %s", BUSINESSES_LOCAL_PATH)
+        return False
+
+
+if not REMOTE:
+    load_local_businesses()
+
+
+def mark_businesses_dirty() -> None:
+    global BUSINESSES_DIRTY, BUSINESSES_VERSION
+    BUSINESSES_DIRTY = True
+    BUSINESSES_VERSION += 1
+    if not REMOTE:
+        save_local_businesses()
+        BUSINESSES_DIRTY = False
+
+
+async def load_businesses_remote() -> None:
+    global BUSINESSES_SHA, BUSINESSES_ETAG, BUSINESSES_LOADED
+    if bot.store is None:
+        return
+    try:
+        text, sha, etag, _not_modified = await bot.store.get_file(BUSINESSES_PATH)
+    except Exception:
+        log.exception("Не удалось прочитать %s из GitHub", BUSINESSES_PATH)
+        return
+    BUSINESSES_SHA = sha
+    BUSINESSES_ETAG = etag
+    if text:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            log.error("%s содержит некорректный JSON — оставляю текущие бизнесы", BUSINESSES_PATH)
+            return
+        BUSINESSES.clear()
+        BUSINESSES.update(normalize_businesses(data))
+    BUSINESSES_LOADED = True
+    log.info("Бизнесы загружены (серверов: %d)", len(BUSINESSES))
+
+
+async def save_businesses_remote(force: bool = False) -> bool:
+    global BUSINESSES_SHA, BUSINESSES_ETAG, BUSINESSES_DIRTY
+    if bot.store is None or not BUSINESSES_LOADED:
+        return False
+    if not BUSINESSES_DIRTY and not force:
+        return True
+    version = BUSINESSES_VERSION
+    text = json.dumps(BUSINESSES, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    for _attempt in range(2):
+        try:
+            ok = await bot.store.put_file(BUSINESSES_PATH, text, "Обновление бизнесов", BUSINESSES_SHA)
+        except Exception:
+            log.exception("Не удалось сохранить бизнесы в GitHub")
+            return False
+        if ok:
+            if BUSINESSES_VERSION == version:
+                BUSINESSES_DIRTY = False
+            try:
+                _text, sha, etag, _not_modified = await bot.store.get_file(BUSINESSES_PATH)
+                BUSINESSES_SHA = sha
+                BUSINESSES_ETAG = etag
+            except Exception:
+                pass
+            return True
+        try:
+            _text, sha, etag, _not_modified = await bot.store.get_file(BUSINESSES_PATH)
+            BUSINESSES_SHA = sha
+            BUSINESSES_ETAG = etag
+        except Exception:
+            return False
+    return False
+
+
+@tasks.loop(seconds=BALANCES_SAVE_SECONDS)
+async def businesses_save_loop() -> None:
+    global BUSINESSES_DIRTY
+    try:
+        if not BUSINESSES_LOADED:
+            if REMOTE:
+                await load_businesses_remote()
+            return
+        if BUSINESSES_DIRTY:
+            if REMOTE:
+                await save_businesses_remote()
+            else:
+                if save_local_businesses():
+                    BUSINESSES_DIRTY = False
+    except Exception:
+        log.exception("Ошибка сохранения бизнесов")
+
+
+def business_get(guild_id: int, user_id: int) -> dict[str, Any] | None:
+    entry = BUSINESSES.get(str(guild_id), {}).get(str(user_id))
+    return entry if isinstance(entry, dict) else None
+
+
+def business_income(level: int) -> int:
+    lvl = max(1, min(BUSINESS_MAX_STARS, int(level or 1)))
+    return BUSINESS_LEVEL_INCOME[lvl - 1]
+
+
+def business_upgrade_price(level: int) -> int | None:
+    lvl = max(1, min(BUSINESS_MAX_STARS, int(level or 1)))
+    if lvl >= BUSINESS_MAX_STARS:
+        return None
+    return BUSINESS_UPGRADE_PRICES[lvl - 1]
+
+
+def business_career(item: dict[str, Any], level: int) -> str:
+    lvl = max(1, min(BUSINESS_MAX_STARS, int(level or 1)))
+    careers = item.get("careers") or ()
+    return str(careers[lvl - 1]) if lvl - 1 < len(careers) else str(item.get("name") or "")
+
+
+def business_pending(entry: dict[str, Any], now: float | None = None) -> float:
+    accrued = float(entry.get("accrued") or 0.0)
+    last = float(entry.get("last") or 0.0)
+    current = time.time() if now is None else float(now)
+    if last > 0 and current > last:
+        accrued += business_income(entry.get("level", 1)) * (current - last) / 3600.0
+    return max(0.0, accrued)
+
+
+def _business_settle(entry: dict[str, Any], now: float | None = None) -> float:
+    current = time.time() if now is None else float(now)
+    pending = business_pending(entry, current)
+    entry["accrued"] = round(pending, 6)
+    entry["last"] = current
+    return pending
+
+
+def business_display_name(entry: dict[str, Any], level: int | None = None) -> str:
+    item = BUSINESS_BY_ID.get(str(entry.get("type") or ""))
+    lvl = int(level or entry.get("level") or 1)
+    name = discord.utils.escape_markdown(str(entry.get("name") or (item or {}).get("name") or "Бизнес"))
+    if item is None:
+        return f"Бизнес «{name}»"
+    return f"{business_career(item, lvl)} «{name}»"
+
+
+def buy_business(guild_id: int, user_id: int, biz_id: str, name: str) -> tuple[bool, str]:
+    item = BUSINESS_BY_ID.get(str(biz_id or ""))
+    if item is None:
+        return False, "Такого бизнеса нет."
+    clean_name = " ".join(str(name or "").split())[:BUSINESS_NAME_MAX]
+    if not clean_name:
+        return False, "Напиши название (вывеску) бизнеса — например, «У Пети»."
+    if business_get(guild_id, user_id) is not None:
+        return False, "У тебя уже есть бизнес — можно иметь только один. Улучшить его можно в `!биз купить`."
+    balance = balance_get(guild_id, user_id)
+    if balance < BUSINESS_PRICE:
+        return False, (
+            f"🐵 Недостаточно обезьянок: нужно **{format_monkeys(BUSINESS_PRICE)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    balance_add(guild_id, user_id, -BUSINESS_PRICE)
+    entry = {"type": item["id"], "name": clean_name, "level": 1, "accrued": 0.0, "last": time.time(), "total": 0}
+    BUSINESSES.setdefault(str(guild_id), {})[str(user_id)] = entry
+    mark_businesses_dirty()
+    upgrade_price = business_upgrade_price(1)
+    return True, (
+        f"✅ Куплен бизнес {item['emoji']} **{business_display_name(entry)}** — {shop_stars(1)} (1/{BUSINESS_MAX_STARS})!\n"
+        f"⏱ Доход: **{format_monkeys(business_income(1))} в час**.\n"
+        f"⬆️ Следующее улучшение: **{format_monkeys(upgrade_price or 0)}**."
+    )
+
+
+def upgrade_business(guild_id: int, user_id: int) -> tuple[bool, str]:
+    entry = business_get(guild_id, user_id)
+    if entry is None:
+        return False, "У тебя ещё нет бизнеса — купи его: `!биз купить`."
+    item = BUSINESS_BY_ID.get(str(entry.get("type") or "")) or {"emoji": "🏢", "name": "Бизнес"}
+    level = max(1, min(BUSINESS_MAX_STARS, _to_int(entry.get("level")) or 1))
+    if level >= BUSINESS_MAX_STARS:
+        return False, (
+            f"{item['emoji']} **{business_display_name(entry)}** уже улучшен до максимума "
+            f"{shop_stars(BUSINESS_MAX_STARS)} ({BUSINESS_MAX_STARS}/{BUSINESS_MAX_STARS})."
+        )
+    price = business_upgrade_price(level) or 0
+    balance = balance_get(guild_id, user_id)
+    if balance < price:
+        return False, (
+            f"🐵 Недостаточно обезьянок: нужно **{format_monkeys(price)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    _business_settle(entry)
+    balance_add(guild_id, user_id, -price)
+    entry["level"] = level + 1
+    mark_businesses_dirty()
+    next_price = business_upgrade_price(entry["level"])
+    tail = (
+        f"⬆️ Следующее улучшение: **{format_monkeys(next_price)}**."
+        if next_price is not None else "🏆 Это максимальный уровень бизнеса!"
+    )
+    return True, (
+        f"✅ Бизнес улучшен до {shop_stars(entry['level'])} ({entry['level']}/{BUSINESS_MAX_STARS}) — "
+        f"{item['emoji']} **{business_display_name(entry)}**! "
+        f"Доход теперь **{format_monkeys(business_income(entry['level']))} в час**. {tail}"
+    )
+
+
+def collect_business(guild_id: int, user_id: int, now: float | None = None) -> tuple[dict[str, Any] | None, int, str | int]:
+    entry = business_get(guild_id, user_id)
+    if entry is None:
+        return None, 0, "У тебя ещё нет бизнеса — купи его: `!биз купить`."
+    pending = _business_settle(entry, now)
+    amount = int(pending)
+    if amount <= 0:
+        mark_businesses_dirty()
+        return entry, 0, "касса пуста"
+    entry["accrued"] = round(pending - amount, 6)
+    entry["total"] = int(entry.get("total") or 0) + amount
+    new_balance = balance_add(guild_id, user_id, amount)
+    mark_businesses_dirty()
+    return entry, amount, new_balance
+
+
 def _replace_config(data: Any) -> None:
     CONFIG.clear()
     if isinstance(data, dict):
@@ -1122,11 +1446,8 @@ class AutoModBot(commands.Bot):
         if REMOTE:
             config_sync_loop.start()
             state_publish_loop.start()
-            ticket_grants_loop.start()
-            announcements_loop.start()
-        balances_save_loop.start()
-        progress_save_loop.start()
-        cooldowns_save_loop.start()
+            site_tasks_loop.start()
+        persist_loop.start()
         maintenance_loop.start()
 
     async def on_ready(self) -> None:
@@ -1144,6 +1465,8 @@ class AutoModBot(commands.Bot):
                 await load_progress_remote()
             if not COOLDOWNS_LOADED:
                 await load_command_cooldowns_remote()
+            if not BUSINESSES_LOADED:
+                await load_businesses_remote()
         if not getattr(self, "_commands_synced", False):
             self._commands_synced = True
             for guild in self.guilds:
@@ -1191,6 +1514,13 @@ class AutoModBot(commands.Bot):
                 save_local_command_cooldowns()
         except Exception:
             log.exception("Не удалось сохранить кулдауны при остановке")
+        try:
+            if REMOTE and BUSINESSES_LOADED and BUSINESSES_DIRTY:
+                await save_businesses_remote()
+            elif not REMOTE and BUSINESSES_DIRTY:
+                save_local_businesses()
+        except Exception:
+            log.exception("Не удалось сохранить бизнесы при остановке")
         if self.session is not None:
             await self.session.close()
             self.session = None
@@ -1490,7 +1820,7 @@ async def on_message(message: discord.Message) -> None:
     stripped = content.strip()
     if not stripped and not message.attachments:
         return
-    parsed = parse_command_token(content)
+    parsed = parse_command_token(content) if content[:1] in UNKNOWN_COMMAND_PREFIXES else None
     guild_cfg = guild_config(message.guild.id)
     ticket_open = is_ticket_open_text(content)
     # Основной чат: сообщения-команды на «!» и «/» удаляем и пишем автору приватно
@@ -1921,7 +2251,12 @@ async def check_named_cooldown(ctx: commands.Context, name: str) -> bool:
     if getattr(user, "bot", False):
         return True
     try:
-        seconds = cooldown_get(guild_config(guild.id), name)
+        cfg = guild_config(guild.id)
+        seconds = cooldown_get(cfg, name)
+        if seconds <= 0 and " " in name:
+            # Подкоманды гибридных групп (например «бизнес инфо») используют кулдаун группы,
+            # настроенный на сайте для «бизнес».
+            seconds = cooldown_get(cfg, name.split(" ", 1)[0])
     except Exception:
         log.exception("Не удалось прочитать кулдаун команды %s", name)
         return True
@@ -2601,6 +2936,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("ограбление", "граба", "🦹", "ограбить банк: 2500–10000 или штраф до 15 000"),
     ("перевести", "перевод, сбп, перекинуть", "💸", "перевести обезьянок (комиссия 10%)"),
     ("банк", "", "🏦", "банк: пополнить или снять электронных обезьянок"),
+    ("бизнес", "", "🏢", "бизнес (алиас `!биз`): инфо, купить, собрать доход (до 10 000 обезьянок/час)"),
     ("какать", "покакать, срать, посрать", "💩", "покакать и добавить в прогресс"),
     ("топкакунов", "топкакашек, топкакашки, топсрунов, какашкитоп, срунытоп", "💩", "топ-5 по какашкам"),
     ("67", "", "🖕", "грубый мем 67"),
@@ -2637,7 +2973,7 @@ HELP_PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
      ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "могг", "iq")),
     ("🐵 Валюта — обезьянки",
      "Баланс, заработок, переводы и банк.",
-     ("баланс", "кредит", "работа", "балтоп", "перевести", "банк")),
+     ("баланс", "кредит", "работа", "балтоп", "перевести", "банк", "бизнес")),
     ("🥷 Криминал, дуэль и казино",
      "Кража, ограбление банка, дуэль и казино. Осторожнее с полицией!",
      ("кража", "ограбление", "дуэль", "казино")),
@@ -4959,6 +5295,91 @@ async def announcements_loop() -> None:
         await process_pending_announcements()
     except Exception:
         log.exception("Ошибка проверки оповещений с сайта")
+
+
+# ===================== ОБЪЕДИНЁННЫЕ ФОНОВЫЕ ЦИКЛЫ (меньше задач и пробуждений) =====================
+
+async def _persist_balances_step() -> None:
+    global BALANCES_DIRTY
+    if not BALANCES_LOADED:
+        if REMOTE:
+            await load_balances_remote()
+        return
+    if BALANCES_DIRTY:
+        if REMOTE:
+            await save_balances_remote()
+        elif save_local_balances():
+            BALANCES_DIRTY = False
+    elif REMOTE:
+        await refresh_balances_remote()
+
+
+async def _persist_progress_step() -> None:
+    global PROGRESS_DIRTY
+    if not PROGRESS_LOADED:
+        if REMOTE:
+            await load_progress_remote()
+        return
+    if PROGRESS_DIRTY:
+        if REMOTE:
+            await save_progress_remote()
+        elif save_local_progress():
+            PROGRESS_DIRTY = False
+
+
+async def _persist_cooldowns_step() -> None:
+    global COOLDOWNS_DIRTY
+    if not COOLDOWNS_LOADED:
+        if REMOTE:
+            await load_command_cooldowns_remote()
+        return
+    prune_expired_cooldowns()
+    if COOLDOWNS_DIRTY:
+        if REMOTE:
+            await save_command_cooldowns_remote()
+        elif save_local_command_cooldowns():
+            COOLDOWNS_DIRTY = False
+
+
+async def _persist_businesses_step() -> None:
+    global BUSINESSES_DIRTY
+    if not BUSINESSES_LOADED:
+        if REMOTE:
+            await load_businesses_remote()
+        return
+    if BUSINESSES_DIRTY:
+        if REMOTE:
+            await save_businesses_remote()
+        elif save_local_businesses():
+            BUSINESSES_DIRTY = False
+
+
+@tasks.loop(seconds=BALANCES_SAVE_SECONDS)
+async def persist_loop() -> None:
+    """Один цикл сохранения вместо четырёх: балансы, прогресс, кулдауны и бизнесы."""
+    for step, label in (
+        (_persist_balances_step, "балансов"),
+        (_persist_progress_step, "прогресса"),
+        (_persist_cooldowns_step, "кулдаунов"),
+        (_persist_businesses_step, "бизнесов"),
+    ):
+        try:
+            await step()
+        except Exception:
+            log.exception("Ошибка сохранения %s", label)
+
+
+@tasks.loop(seconds=5)
+async def site_tasks_loop() -> None:
+    """Один цикл проверки заявок с сайта вместо двух: билеты и оповещения."""
+    for step, label in (
+        (process_pending_ticket_grants, "выдач лотерейных билетов"),
+        (process_pending_announcements, "оповещений"),
+    ):
+        try:
+            await step()
+        except Exception:
+            log.exception("Ошибка проверки %s", label)
 
 
 MAIN_GUILD_ID = 1476682023534854256
@@ -7649,6 +8070,492 @@ async def mogg_en_cmd(ctx: commands.Context, *, target: str = "") -> None:
 @app_commands.describe(target="Ник или @упоминание участника")
 async def mog_en_cmd(ctx: commands.Context, *, target: str = "") -> None:
     await say_mogg(ctx, target)
+
+
+# ===================== БИЗНЕС: UI И КОМАНДЫ =====================
+
+def _business_image(entry: dict[str, Any], level: int | None = None) -> str:
+    lvl = max(1, min(BUSINESS_MAX_STARS, int(level or entry.get("level") or 1)))
+    biz_id = str(entry.get("type") or "pizza")
+    if biz_id not in BUSINESS_BY_ID:
+        biz_id = "pizza"
+    return f"biz_{biz_id}_{lvl}"
+
+
+async def _reply_business(ctx: commands.Context, **kwargs: Any) -> Any:
+    kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
+    if getattr(ctx, "interaction", None) is not None:
+        try:
+            return await ctx.reply(ephemeral=True, **kwargs)
+        except discord.HTTPException:
+            log.exception("Не удалось отправить ответ по бизнесу")
+            return None
+    try:
+        return await ctx.reply(**kwargs)
+    except discord.HTTPException:
+        log.exception("Не удалось отправить ответ по бизнесу")
+        return None
+
+
+def business_info_embed(guild: Any, member: Any, entry: dict[str, Any], owner_label: str | None = None) -> discord.Embed:
+    item = BUSINESS_BY_ID.get(str(entry.get("type") or "")) or BUSINESS_ITEMS[0]
+    level = max(1, min(BUSINESS_MAX_STARS, _to_int(entry.get("level")) or 1))
+    pending = int(business_pending(entry))
+    lifetime = int(entry.get("total") or 0) + pending
+    if owner_label is None:
+        owner_label = discord.utils.escape_markdown(
+            getattr(member, "display_name", None) or getattr(member, "name", None) or "?"
+        )
+    embed = discord.Embed(
+        title=f"🏢 Бизнес — {item['emoji']} {business_display_name(entry)}",
+        color=discord.Color.gold(),
+    )
+    embed.description = (
+        f"👤 Владелец: **{owner_label}**\n"
+        f"🏷 Вывеска: **{discord.utils.escape_markdown(str(entry.get('name') or item['name']))}**\n"
+        f"⭐ Уровень: **{level}/{BUSINESS_MAX_STARS}** {shop_stars(level)} — {business_career(item, level)}\n"
+        f"⏱ Доход: **{format_monkeys(business_income(level))} в час**\n"
+        f"💰 Сейчас в кассе: **{format_monkeys(pending)}**\n"
+        f"🏆 Накопления за всё время: **{format_monkeys(lifetime)}**"
+    )
+    embed.set_thumbnail(url=_image_url(_business_image(entry)))
+    embed.set_footer(text="Собрать доход: !биз собрать · Улучшить: !биз купить")
+    return embed
+
+
+def business_catalog_embed(item: dict[str, Any]) -> discord.Embed:
+    lines = [str(item.get("desc") or ""), ""]
+    for index in range(BUSINESS_MAX_STARS):
+        lines.append(
+            f"{shop_stars(index + 1)} ({index + 1}) — **{item['careers'][index]}** · "
+            f"{format_monkeys(BUSINESS_LEVEL_INCOME[index])} в час"
+        )
+    lines += [
+        "",
+        f"💰 Цена: **{format_monkeys(BUSINESS_PRICE)}**",
+        "Купить: `!биз купить` · Доход после покупки: 100 обезьянок в час.",
+    ]
+    embed = discord.Embed(
+        title=f"{item['emoji']} {item['name']} — бизнес",
+        description="\n".join(lines),
+        color=discord.Color.gold(),
+    )
+    embed.set_thumbnail(url=_image_url(f"biz_{item['id']}_5"))
+    return embed
+
+
+async def say_business_overview(ctx: commands.Context) -> None:
+    embed = discord.Embed(
+        title="🏢 Бизнес-центр",
+        description=(
+            "Покупай и развивай своё дело — **один бизнес** на игрока!\n\n"
+            "**Команды:**\n"
+            "• `!биз инфо` — твоя статистика\n"
+            "• `!биз инфо @ник` или `!биз инфо Ник` — бизнес участника\n"
+            "• `!биз инфо (название)` — найти бизнес по вывеске или посмотреть каталог\n"
+            "• `!биз купить` — купить бизнес или улучшить свой\n"
+            "• `!биз собрать` — забрать накопленный доход\n\n"
+            f"💰 Цена любого бизнеса: **{format_monkeys(BUSINESS_PRICE)}**\n"
+            f"⭐ Прокачка до {shop_stars(BUSINESS_MAX_STARS)} (5 звёзд)\n"
+            "📈 Доход в час: 1★ — 100 · 2★ — 500 · 3★ — 1 000 · 4★ — 5 000 · 5★ — 10 000\n"
+            "🛠 Улучшение: 2★ — 250 000 · 3★ — 500 000 · 4★ — 750 000 · 5★ — 1 000 000 обезьянок"
+        ),
+        color=discord.Color.gold(),
+    )
+    embed.set_thumbnail(url=_image_url("biz_pizza_5"))
+    await _reply_business(ctx, embed=embed)
+
+
+async def say_business_info(ctx: commands.Context, target_raw: str = "") -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    gid = ctx.guild.id
+    query = " ".join(str(target_raw or "").split())
+    if not query:
+        entry = business_get(gid, ctx.author.id)
+        if entry is None:
+            await _reply_business(
+                ctx,
+                content=(
+                    "🏢 У тебя ещё нет бизнеса. Купи его: `!биз купить` — "
+                    f"любой бизнес стоит **{format_monkeys(BUSINESS_PRICE)}**."
+                ),
+            )
+            return
+        await _reply_business(ctx, embed=business_info_embed(ctx.guild, ctx.author, entry))
+        return
+    member = resolve_member_by_query(ctx.guild, query)
+    if member is not None:
+        entry = business_get(gid, member.id)
+        if entry is None:
+            name = discord.utils.escape_markdown(getattr(member, "display_name", None) or member.name)
+            await _reply_business(ctx, content=f"🏢 У участника **{name}** пока нет бизнеса.")
+            return
+        await _reply_business(ctx, embed=business_info_embed(ctx.guild, member, entry))
+        return
+    needle = query.casefold().lstrip("@").strip()
+    found: list[tuple[str, dict[str, Any]]] = []
+    for uid_raw, entry in (BUSINESSES.get(str(gid)) or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        item = BUSINESS_BY_ID.get(entry.get("type")) or {}
+        hay = " ".join(
+            [str(entry.get("name") or ""), str(item.get("name") or ""), " ".join(item.get("careers") or ())]
+        ).casefold()
+        if needle and needle in hay:
+            found.append((uid_raw, entry))
+    if found:
+        found.sort(key=lambda pair: (0 if needle in str(pair[1].get("name") or "").casefold() else 1, pair[0]))
+        uid_raw, entry = found[0]
+        owner = ctx.guild.get_member(_to_int(uid_raw) or 0)
+        label = None if owner is not None else f"ID {uid_raw}"
+        await _reply_business(ctx, embed=business_info_embed(ctx.guild, owner, entry, owner_label=label))
+        return
+    for item in BUSINESS_ITEMS:
+        if needle and (needle in item["name"].casefold() or query == item["emoji"]):
+            await _reply_business(ctx, embed=business_catalog_embed(item))
+            return
+    await _reply_business(
+        ctx,
+        content=(
+            f"🏢 Не нашёл бизнес или участника «{query[:100]}». "
+            "Попробуй `!биз инфо @ник` или `!биз инфо название`."
+        ),
+    )
+
+
+def business_shop_header_text(guild_id: int, user_id: int, note: str = "") -> str:
+    text = (
+        "## 🏢 Бизнес-центр\n"
+        f"🐵 Твой баланс: **{format_monkeys(balance_get(guild_id, user_id))}**\n"
+        f"Купить можно только **один** бизнес · цена любого — **{format_monkeys(BUSINESS_PRICE)}**"
+    )
+    if note:
+        text += f"\n\n{note}"
+    return text
+
+
+class BusinessBuyModal(discord.ui.Modal):
+    def __init__(self, shop_view: "BusinessView", biz_id: str) -> None:
+        item = BUSINESS_BY_ID.get(biz_id) or BUSINESS_ITEMS[0]
+        super().__init__(title=f"Вывеска · {item['name']}"[:45])
+        self.shop_view = shop_view
+        self.biz_id = biz_id
+        self.name_input = discord.ui.TextInput(
+            label="Название (вывеска) бизнеса",
+            placeholder="Например: «У Пети» или «Мега Пицца»",
+            min_length=1,
+            max_length=BUSINESS_NAME_MAX,
+            required=True,
+        )
+        self.add_item(self.name_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.shop_view.user.id:
+            try:
+                await interaction.response.send_message(
+                    "🏢 Это чужой бизнес-центр! Открой свой: `!биз купить`.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        ok, note = buy_business(
+            self.shop_view.guild.id, self.shop_view.user.id, self.biz_id, str(self.name_input.value)
+        )
+        if not ok:
+            try:
+                await interaction.response.send_message(
+                    note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException:
+                pass
+            return
+        new_view = BusinessView(self.shop_view.guild, self.shop_view.user, note=note)
+        new_view.message = getattr(interaction, "message", None) or self.shop_view.message
+        try:
+            await interaction.response.edit_message(view=new_view)
+        except discord.HTTPException:
+            log.exception("Не удалось обновить бизнес-центр после покупки")
+            try:
+                await interaction.followup.send(
+                    note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException:
+                pass
+
+
+class BusinessView(discord.ui.LayoutView):
+    """Бизнес-центр на Components V2: покупка с вывеской и улучшение в одном сообщении."""
+
+    def __init__(self, guild: Any, user: Any, note: str = "") -> None:
+        super().__init__(timeout=900)
+        self.guild = guild
+        self.user = user
+        self.note = note
+        self.message: Any = None
+        self.uid = f"{int(time.time() * 1000) % 10_000_000}{random.randint(1000, 9999)}"
+        self._build()
+
+    def _build(self) -> None:
+        container = discord.ui.Container(accent_colour=discord.Color.gold())
+        container.add_item(discord.ui.TextDisplay(business_shop_header_text(self.guild.id, self.user.id, self.note)))
+        entry = business_get(self.guild.id, self.user.id)
+        if entry is not None:
+            item = BUSINESS_BY_ID.get(str(entry.get("type") or "")) or BUSINESS_ITEMS[0]
+            level = max(1, min(BUSINESS_MAX_STARS, _to_int(entry.get("level")) or 1))
+            pending = int(business_pending(entry))
+            lifetime = int(entry.get("total") or 0) + pending
+            text = (
+                f"### {item['emoji']} {business_display_name(entry)} — ✅ твой бизнес\n"
+                f"⭐ Уровень: {shop_stars(level)} ({level}/{BUSINESS_MAX_STARS}) — {business_career(item, level)}\n"
+                f"⏱ Доход: **{format_monkeys(business_income(level))} в час**\n"
+                f"💰 В кассе: **{format_monkeys(pending)}** · 🏆 За всё время: **{format_monkeys(lifetime)}**"
+            )
+            container.add_item(discord.ui.Section(
+                discord.ui.TextDisplay(text),
+                accessory=discord.ui.Thumbnail(_image_url(_business_image(entry)), description=item["name"]),
+            ))
+            upgrade_price = business_upgrade_price(level)
+            if upgrade_price is None:
+                up_btn = discord.ui.Button(
+                    label="⭐ Максимум (5/5)",
+                    style=discord.ButtonStyle.secondary,
+                    disabled=True,
+                    custom_id=f"biz:{self.uid}:max",
+                )
+            else:
+                up_btn = discord.ui.Button(
+                    label=f"⬆️ Улучшить · {format_price(upgrade_price)}",
+                    style=discord.ButtonStyle.primary,
+                    custom_id=f"biz:{self.uid}:up",
+                )
+                up_btn.callback = self._make_upgrade()
+            next_income = business_income(min(BUSINESS_MAX_STARS, level + 1))
+            helper = (
+                "Собрать доход: `!биз собрать` · "
+                + (f"На следующем уровне: **{format_monkeys(next_income)} в час**" if level < BUSINESS_MAX_STARS else "🏆 Бизнес на максимуме!")
+            )
+            container.add_item(discord.ui.Section(discord.ui.TextDisplay(helper), accessory=up_btn))
+            container.add_item(discord.ui.Separator())
+            container.add_item(discord.ui.TextDisplay("### 🏬 Другие бизнесы\nКупить можно только **один** бизнес — остальные закрыты."))
+        else:
+            container.add_item(discord.ui.TextDisplay(
+                "### 🏬 Выбери свой бизнес\n"
+                f"Цена любого — **{format_monkeys(BUSINESS_PRICE)}**. После нажатия «Купить» бот спросит название (вывеску)."
+            ))
+        for item in BUSINESS_ITEMS:
+            is_own = entry is not None and entry.get("type") == item["id"]
+            text = (
+                f"**{item['emoji']} {item['name']}** — {item['desc']}\n"
+                f"1★ {item['careers'][0]} → 5★ {item['careers'][4]}\n"
+                f"-# {' → '.join(item['careers'])}"
+            )
+            container.add_item(discord.ui.Section(
+                discord.ui.TextDisplay(text),
+                accessory=discord.ui.Thumbnail(_image_url(f"biz_{item['id']}_5"), description=item["name"]),
+            ))
+            if entry is None:
+                btn = discord.ui.Button(
+                    label=f"🛒 Купить · {format_price(BUSINESS_PRICE)}",
+                    style=discord.ButtonStyle.success,
+                    custom_id=f"biz:{self.uid}:buy:{item['id']}",
+                )
+                btn.callback = self._make_buy(item["id"])
+            elif is_own:
+                btn = discord.ui.Button(
+                    label="✅ Твой бизнес",
+                    style=discord.ButtonStyle.secondary,
+                    disabled=True,
+                    custom_id=f"biz:{self.uid}:own:{item['id']}",
+                )
+            else:
+                btn = discord.ui.Button(
+                    label="Уже есть бизнес",
+                    style=discord.ButtonStyle.secondary,
+                    disabled=True,
+                    custom_id=f"biz:{self.uid}:locked:{item['id']}",
+                )
+            status = "✅ уже твой" if is_own else "📦 не куплен"
+            container.add_item(discord.ui.Section(
+                discord.ui.TextDisplay(f"💰 Цена: **{format_monkeys(BUSINESS_PRICE)}** · {status}"),
+                accessory=btn,
+            ))
+            container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            "-# Открыть заново: `!биз купить` · Собрать доход: `!биз собрать` · Инфо: `!биз инфо`"
+        ))
+        self.add_item(container)
+
+    async def _guard(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            try:
+                await interaction.response.send_message(
+                    "🏢 Это чужой бизнес-центр! Открой свой: `!биз купить`.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return False
+        return True
+
+    def _make_buy(self, biz_id: str):
+        async def callback(interaction: discord.Interaction) -> None:
+            if not await self._guard(interaction):
+                return
+            if business_get(self.guild.id, self.user.id) is not None:
+                try:
+                    await interaction.response.send_message(
+                        "У тебя уже есть бизнес — можно иметь только один. Улучшить его можно здесь же.",
+                        ephemeral=True,
+                    )
+                except discord.HTTPException:
+                    pass
+                return
+            try:
+                await interaction.response.send_modal(BusinessBuyModal(self, biz_id))
+            except discord.HTTPException:
+                log.exception("Не удалось открыть окно вывески бизнеса")
+        return callback
+
+    def _make_upgrade(self):
+        async def callback(interaction: discord.Interaction) -> None:
+            if not await self._guard(interaction):
+                return
+            ok, note = upgrade_business(self.guild.id, self.user.id)
+            if not ok:
+                try:
+                    await interaction.response.send_message(
+                        note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                    )
+                except discord.HTTPException:
+                    pass
+                return
+            new_view = BusinessView(self.guild, self.user, note=note)
+            new_view.message = getattr(interaction, "message", None) or self.message
+            try:
+                await interaction.response.edit_message(view=new_view)
+            except discord.HTTPException:
+                log.exception("Не удалось обновить бизнес-центр после улучшения")
+        return callback
+
+
+class BusinessLaunchView(discord.ui.View):
+    """Кнопка открытия бизнес-центра для текстовой команды: сам центр откроется ephemeral-сообщением."""
+
+    def __init__(self, guild: Any, user: Any) -> None:
+        super().__init__(timeout=300)
+        self.guild = guild
+        self.user = user
+        button = discord.ui.Button(label="🏢 Открыть бизнес-центр", style=discord.ButtonStyle.success)
+        button.callback = self._open
+        self.add_item(button)
+
+    async def _open(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user.id:
+            try:
+                await interaction.response.send_message(
+                    "🏢 Это чужой бизнес-центр! Открой свой: `!биз купить`.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        view = BusinessView(self.guild, interaction.user)
+        try:
+            await interaction.response.send_message(
+                view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
+        except discord.HTTPException:
+            log.exception("Не удалось открыть бизнес-центр")
+            return
+        prompt_message = getattr(interaction, "message", None)
+        if prompt_message is not None:
+            try:
+                await prompt_message.delete()
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+
+async def say_business_shop(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    if getattr(ctx, "interaction", None) is not None:
+        view = BusinessView(ctx.guild, ctx.author)
+        try:
+            message = await ctx.reply(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            log.exception("Не удалось отправить бизнес-центр")
+            return
+        view.message = message
+        return
+    launch = BusinessLaunchView(ctx.guild, ctx.author)
+    try:
+        message = await ctx.reply(
+            "🏢 Бизнес-центр откроется **только для тебя** — нажми кнопку ниже.",
+            view=launch,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.HTTPException:
+        log.exception("Не удалось отправить бизнес-центр")
+        return
+    launch.message = message
+
+
+async def say_business_collect(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    entry, amount, info = collect_business(ctx.guild.id, ctx.author.id)
+    if entry is None:
+        await _reply_business(ctx, content=str(info))
+        return
+    item = BUSINESS_BY_ID.get(str(entry.get("type") or "")) or BUSINESS_ITEMS[0]
+    level = max(1, min(BUSINESS_MAX_STARS, _to_int(entry.get("level")) or 1))
+    if amount <= 0:
+        pending = int(business_pending(entry))
+        await _reply_business(
+            ctx,
+            content=(
+                f"💰 В кассе бизнеса **{business_display_name(entry)}** пока пусто "
+                f"({format_monkeys(pending)}). Доход: **{format_monkeys(business_income(level))} в час** — "
+                "загляни позже или улучши бизнес: `!биз купить`."
+            ),
+        )
+        return
+    embed = discord.Embed(
+        title="💰 Доход собран!",
+        description=(
+            f"🏢 {item['emoji']} **{business_display_name(entry)}** принёс **{format_monkeys(amount)}**!\n"
+            f"🐵 Твой баланс: **{format_monkeys(int(info))}**\n"
+            f"🏆 Всего заработано бизнесом: **{format_monkeys(int(entry.get('total') or 0))}**\n"
+            f"⏱ Доход: **{format_monkeys(business_income(level))} в час**"
+        ),
+        color=discord.Color.green(),
+    )
+    embed.set_thumbnail(url=_image_url(_business_image(entry)))
+    await _reply_business(ctx, embed=embed)
+
+
+@bot.hybrid_group(name="бизнес", aliases=["биз"], description="Бизнес: инфо, покупка, сбор дохода", invoke_without_command=True)
+@app_commands.guilds(MAIN_GUILD)
+async def business_cmd(ctx: commands.Context) -> None:
+    await say_business_overview(ctx)
+
+
+@business_cmd.command(name="инфо", aliases=["информация"], description="Статистика бизнеса: свой, @ник/ник или название")
+@app_commands.describe(target="Ник, @упоминание или название бизнеса (необязательно)")
+async def business_info_cmd(ctx: commands.Context, *, target: str = "") -> None:
+    await say_business_info(ctx, target)
+
+
+@business_cmd.command(name="купить", aliases=["покупка", "приобрести"], description="Купить бизнес за 100 000 обезьянок или улучшить свой")
+async def business_buy_cmd(ctx: commands.Context) -> None:
+    await say_business_shop(ctx)
+
+
+@business_cmd.command(name="собрать", description="Собрать накопленный доход бизнеса")
+async def business_collect_cmd(ctx: commands.Context) -> None:
+    await say_business_collect(ctx)
 
 
 @bot.event
