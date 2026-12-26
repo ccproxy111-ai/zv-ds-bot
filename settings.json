@@ -169,5 +169,34 @@
       "steal_success": 40,
       "chat_reply": 25
     }
+  },
+  "1585253400541401131": {
+    "default": {
+      "delete_images": false,
+      "delete_videos": false,
+      "delete_gifs": false,
+      "delete_music": false,
+      "delete_files": false,
+      "delete_stickers": false,
+      "delete_links": false,
+      "delete_text": false
+    },
+    "channels": {
+      "1585253401267011679": {
+        "delete_images": false,
+        "delete_videos": false,
+        "delete_gifs": false,
+        "delete_music": false,
+        "delete_files": false,
+        "delete_stickers": false,
+        "delete_links": false,
+        "delete_text": false
+      }
+    },
+    "log_channel_id": null,
+    "cooldowns": {},
+    "blocked_commands": {},
+    "delete_commands": {},
+    "chances": {}
   }
 }
