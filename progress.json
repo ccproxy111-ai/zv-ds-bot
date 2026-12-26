@@ -161,19 +161,21 @@
       "work_quota": 0
     },
     "1257434341030625432": {
-      "bank": 15900,
+      "bank": 900,
       "boosts": {},
       "burp": 9,
-      "catcher_last": 1798276346.8770695,
-      "catcher_pending": 82.058337,
+      "catcher_last": 1798284732.1643126,
+      "catcher_pending": 86.71682991284878,
       "catcher_total": 0,
       "catchers": [
-        "petukh"
+        "petukh",
+        "sobaka"
       ],
       "fart": 11,
       "jerk": 9223,
       "lovun_stars": {
-        "petukh": 2
+        "petukh": 2,
+        "sobaka": 1
       },
       "pee": 20070,
       "poop": 129091,
