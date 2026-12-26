@@ -250,6 +250,8 @@ FORBIDDEN_REPLY = "Ты далбоёб? Ты не видишь как канал
 MAIN_CHAT_ID = 1476683944257654894
 MAIN_CHAT_GUILD_ID = 1476682023534854256
 COMMANDS_CHANNEL_ID = 1495521312825933976
+# Бот работает только на основном сервере и тестовом «Сервер медузойд».
+ALLOWED_GUILD_IDS: frozenset[int] = frozenset({1476682023534854256, 1585253400541401131})
 MAIN_CHAT_COMMAND_REPLY_TEMPLATE = "Чтобы прописывать команды, зайди в чат {channel}"
 
 
@@ -1451,6 +1453,16 @@ class AutoModBot(commands.Bot):
         persist_loop.start()
         maintenance_loop.start()
 
+    async def _leave_disallowed_guilds(self) -> None:
+        for guild in list(self.guilds):
+            if guild.id in ALLOWED_GUILD_IDS:
+                continue
+            log.warning("Сервер %s (%s) не входит в список разрешённых — бот выходит", guild.name, guild.id)
+            try:
+                await guild.leave()
+            except Exception:
+                log.exception("Не удалось выйти с запрещённого сервера %s", guild.id)
+
     async def on_ready(self) -> None:
         log.info(
             "Бот запущен как %s (id=%s); серверов: %d",
@@ -1458,6 +1470,7 @@ class AutoModBot(commands.Bot):
             getattr(self.user, "id", "?"),
             len(self.guilds),
         )
+        await self._leave_disallowed_guilds()
         if REMOTE:
             await publish_state_once()
             if not BALANCES_LOADED:
@@ -1471,9 +1484,11 @@ class AutoModBot(commands.Bot):
         if not getattr(self, "_commands_synced", False):
             self._commands_synced = True
             for guild in self.guilds:
+                if guild.id not in ALLOWED_GUILD_IDS:
+                    continue
                 try:
                     # Глобальные команды уже синхронизированы в setup_hook (лимит Discord — 100).
-                    # Guild-команды (могг, билеты, бизнес) дублируем на каждый сервер бота,
+                    # Guild-команды (могг, билеты, бизнес) дублируем на каждый разрешённый сервер,
                     # чтобы на тестовом сервере тоже работали слэш-варианты.
                     copy_main_guild_commands_to(guild)
                     await self.tree.sync(guild=guild)
@@ -1488,6 +1503,17 @@ class AutoModBot(commands.Bot):
             asyncio.create_task(reconcile_purchased_rights())
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
+        if guild.id not in ALLOWED_GUILD_IDS:
+            log.warning(
+                "Попытка добавить бота на запрещённый сервер %s (%s) — выхожу",
+                guild.name,
+                guild.id,
+            )
+            try:
+                await guild.leave()
+            except Exception:
+                log.exception("Не удалось выйти с запрещённого сервера %s", guild.id)
+            return
         log.info("Добавлен на сервер %s (%s)", guild.name, guild.id)
         try:
             copy_main_guild_commands_to(guild)
@@ -1599,7 +1625,7 @@ def build_command_catalog() -> list[dict[str, Any]]:
 
 def build_state_core() -> dict[str, Any]:
     guilds = []
-    for guild in sorted(bot.guilds, key=lambda g: g.name.lower()):
+    for guild in sorted((g for g in bot.guilds if g.id in ALLOWED_GUILD_IDS), key=lambda g: g.name.lower()):
         channels = [
             {
                 "id": str(ch.id),
@@ -1828,6 +1854,8 @@ async def delete_blocked_command_message(message: discord.Message) -> None:
 @bot.event
 async def on_message(message: discord.Message) -> None:
     if message.guild is None or message.author.bot:
+        return
+    if message.guild.id not in ALLOWED_GUILD_IDS:
         return
 
     content = message.content or ""
@@ -2316,6 +2344,8 @@ async def check_blocked_interaction(interaction: discord.Interaction) -> bool:
     channel = getattr(interaction, "channel", None)
     if guild is None or channel is None:
         return True
+    if guild.id not in ALLOWED_GUILD_IDS:
+        return False
     cmd = getattr(interaction, "command", None)
     name = getattr(cmd, "qualified_name", None) or getattr(cmd, "name", None)
     if not name:
@@ -5410,6 +5440,8 @@ def copy_main_guild_commands_to(guild: discord.Guild) -> None:
     """
     global _MAIN_GUILD_SCOPED_COMMANDS
     if getattr(guild, "id", None) == MAIN_GUILD_ID:
+        return
+    if getattr(guild, "id", None) not in ALLOWED_GUILD_IDS:
         return
     if _MAIN_GUILD_SCOPED_COMMANDS is None:
         _MAIN_GUILD_SCOPED_COMMANDS = tuple(bot.tree.get_commands(guild=MAIN_GUILD))
