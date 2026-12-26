@@ -1472,7 +1472,9 @@ class AutoModBot(commands.Bot):
             for guild in self.guilds:
                 try:
                     # Глобальные команды уже синхронизированы в setup_hook (лимит Discord — 100).
-                    # Здесь синхронизируем только guild-команды (лотерейные билеты).
+                    # Guild-команды (могг, билеты, бизнес) дублируем на каждый сервер бота,
+                    # чтобы на тестовом сервере тоже работали слэш-варианты.
+                    copy_main_guild_commands_to(guild)
                     await self.tree.sync(guild=guild)
                     log.info("Гильд-команды синхронизированы для сервера %s", guild.id)
                 except Exception:
@@ -1487,10 +1489,16 @@ class AutoModBot(commands.Bot):
     async def on_guild_join(self, guild: discord.Guild) -> None:
         log.info("Добавлен на сервер %s (%s)", guild.name, guild.id)
         try:
+            copy_main_guild_commands_to(guild)
             await self.tree.sync(guild=guild)
         except Exception:
             log.exception("Не удалось синхронизировать команды для сервера %s", guild.id)
         self.last_state_core = None
+        if REMOTE:
+            try:
+                await publish_state_once()
+            except Exception:
+                log.exception("Не удалось опубликовать список серверов после добавления на %s", guild.id)
 
     async def close(self) -> None:
         try:
@@ -5384,6 +5392,29 @@ async def site_tasks_loop() -> None:
 
 MAIN_GUILD_ID = 1476682023534854256
 MAIN_GUILD = discord.Object(id=MAIN_GUILD_ID)
+
+_MAIN_GUILD_SCOPED_COMMANDS: tuple[Any, ...] | None = None
+
+
+def copy_main_guild_commands_to(guild: discord.Guild) -> None:
+    """Дублирует guild-команды основного сервера (могг, билеты, бизнес) на другой сервер.
+
+    Нужно для тестовых серверов: глобальные команды и так доступны везде,
+    а эти команды зарегистрированы только на основном сервере из-за лимита Discord.
+    """
+    global _MAIN_GUILD_SCOPED_COMMANDS
+    if getattr(guild, "id", None) == MAIN_GUILD_ID:
+        return
+    if _MAIN_GUILD_SCOPED_COMMANDS is None:
+        _MAIN_GUILD_SCOPED_COMMANDS = tuple(bot.tree.get_commands(guild=MAIN_GUILD))
+    existing = {cmd.name for cmd in bot.tree.get_commands(guild=guild)}
+    for cmd in _MAIN_GUILD_SCOPED_COMMANDS:
+        if cmd.name in existing:
+            continue
+        try:
+            bot.tree.add_command(cmd, guild=guild, override=True)
+        except Exception:
+            log.exception("Не удалось добавить команду %s на сервер %s", getattr(cmd, "name", "?"), guild.id)
 
 
 @bot.hybrid_command(name="билет", description="Показать, сколько у тебя лотерейных билетов")
