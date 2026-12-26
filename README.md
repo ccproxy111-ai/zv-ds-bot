@@ -142,7 +142,8 @@ discord-automod-bot/
 2. Вкладка **Bot** → **Reset Token** → скопируй токен (`DISCORD_TOKEN`). Никому не показывай и не клади в репозиторий.
 3. Там же включи **Message Content Intent** → Save.
 4. Вкладка **OAuth2** → сними галочку **Requires OAuth2 Code Grant** (если стоит) → Save.
-5. Вкладка **OAuth2 → URL Generator**: scopes `bot` и `applications.commands`; права **View Channels**, **Send Messages**, **Manage Messages**, **Embed Links**, **Read Message History**. Открой сгенерированную ссылку и добавь бота на сервер.
+5. Вкладка **OAuth2 → URL Generator**: scopes `bot` и `applications.commands`; права **Administrator** (боту нужны управление сообщениями, приватные ветки, роли и каналы для всех функций) или как минимум **View Channels**, **Send Messages**, **Manage Messages**, **Embed Links**, **Read Message History**, **Create Private Threads**, **Manage Threads**. В разделе **Installation** у Guild Install должны быть включены scopes `bot` и `applications.commands` — иначе Discord напишет «добавлено», но сам бот на сервер не войдёт. Готовая ссылка: https://discord.com/oauth2/authorize?client_id=1584277856643457138&permissions=8&integration_type=0&scope=bot+applications.commands
+6. **Тестовый сервер.** Бота можно добавить на любой другой сервер: при входе на новый сервер он сам синхронизирует guild-команды (могг, билеты, бизнес — работают и слэш-варианты) и сразу публикует сервер с каналами и участниками в `state.json`, чтобы он появился на сайте. Настройки для нового сервера создаются по умолчанию.
 
 У бота должно быть право **«Управление сообщениями»** в тех каналах, где он следит за порядком, и его роль должна быть выше ролей участников, чьи сообщения он удаляет (в том числе выше ролей админов, раз правила действуют для всех).
 
