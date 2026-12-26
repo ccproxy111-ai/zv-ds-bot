@@ -3,6 +3,7 @@
     "1055456785110139000": {
       "bank": 9327,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 6,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -23,6 +24,7 @@
     "1069994346960662550": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -43,6 +45,7 @@
     "1074740870957514893": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -63,6 +66,7 @@
     "1123129102388432927": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -83,6 +87,7 @@
     "1138465606413324388": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -103,6 +108,7 @@
     "1241124336123908136": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -123,6 +129,7 @@
     "1241683182701645839": {
       "bank": 400,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -143,6 +150,7 @@
     "1246462276492595211": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -163,9 +171,10 @@
     "1257434341030625432": {
       "bank": 895,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 10,
       "catcher_last": 1798294100.4172487,
-      "catcher_pending": 99.72829201810391,
+      "catcher_pending": 99.728292,
       "catcher_total": 0,
       "catchers": [
         "petukh",
@@ -189,6 +198,7 @@
     "1275626605292556328": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -209,6 +219,7 @@
     "1278796662512549962": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -229,6 +240,7 @@
     "1316116292842819645": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -249,6 +261,7 @@
     "1342874119645040711": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -269,6 +282,7 @@
     "1348920418593148928": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -289,6 +303,7 @@
     "1397313083952595015": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -309,6 +324,7 @@
     "1398950703082377257": {
       "bank": 620,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -329,6 +345,7 @@
     "1476936689304998050": {
       "bank": 56,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 3,
       "catcher_last": 1798243629.4192286,
       "catcher_pending": 0.060704,
@@ -356,6 +373,7 @@
     "1534143579608322143": {
       "bank": 1023,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -376,6 +394,7 @@
     "1546896693658652722": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -396,6 +415,7 @@
     "1552007266004111463": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -416,6 +436,7 @@
     "705710584997478421": {
       "bank": 1524,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 1,
       "catcher_last": 1798283050.6386266,
       "catcher_pending": 87.612317,
@@ -442,6 +463,7 @@
     "829374252276645949": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -462,6 +484,7 @@
     "875619756089151489": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -482,6 +505,7 @@
     "878701028080517150": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -502,6 +526,7 @@
     "933578232240963644": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -522,6 +547,7 @@
     "935865034112901171": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
@@ -548,9 +574,10 @@
         "sniper": 5,
         "thief": 5
       },
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 1798294276.8334734,
-      "catcher_pending": 29.499232603708904,
+      "catcher_pending": 29.499233,
       "catcher_total": 0,
       "catchers": [
         "petukh",
@@ -578,6 +605,7 @@
     "797827646553456650": {
       "bank": 0,
       "boosts": {},
+      "brawl_trophies": 0,
       "burp": 0,
       "catcher_last": 0.0,
       "catcher_pending": 0.0,
