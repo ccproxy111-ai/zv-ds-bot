@@ -165,7 +165,7 @@
       "boosts": {},
       "burp": 10,
       "catcher_last": 1798284742.2352357,
-      "catcher_pending": 86.73081730602931,
+      "catcher_pending": 86.730817,
       "catcher_total": 0,
       "catchers": [
         "petukh",
@@ -418,7 +418,7 @@
       "boosts": {},
       "burp": 1,
       "catcher_last": 1798283050.6386266,
-      "catcher_pending": 87.61231666656026,
+      "catcher_pending": 87.612317,
       "catcher_total": 0,
       "catchers": [
         "petukh",
@@ -534,6 +534,28 @@
       "poop": 0,
       "rights": [],
       "tickets": 4,
+      "trash": 0,
+      "weight": 0,
+      "work_level": 1,
+      "work_quota": 0
+    }
+  },
+  "1585253400541401131": {
+    "1257434341030625432": {
+      "bank": 0,
+      "boosts": {},
+      "burp": 0,
+      "catcher_last": 0.0,
+      "catcher_pending": 0.0,
+      "catcher_total": 0,
+      "catchers": [],
+      "fart": 0,
+      "jerk": 0,
+      "lovun_stars": {},
+      "pee": 0,
+      "poop": 5110,
+      "rights": [],
+      "tickets": 0,
       "trash": 0,
       "weight": 0,
       "work_level": 1,
