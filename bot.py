@@ -1430,7 +1430,13 @@ class AutoModBot(commands.Bot):
         intents.guild_messages = True
         intents.message_content = True
         intents.members = True
-        super().__init__(command_prefix="!", intents=intents, help_command=None, max_messages=None)
+        super().__init__(
+            command_prefix="!",
+            intents=intents,
+            help_command=None,
+            max_messages=None,
+            case_insensitive=True,
+        )
         self.session: aiohttp.ClientSession | None = None
         self.store: GitHubStore | None = None
         self.last_settings_sha: str | None = None
@@ -3103,7 +3109,7 @@ def help_pages() -> list[tuple[str, str, list[tuple[str, str, str, str]]]]:
 
 
 def build_help_text() -> str:
-    lines = ['Команды также работают через "/"', ""]
+    lines = ['Команды также работают через "/"; регистр не важен (!БАЛ = !бал).', ""]
     for row in HELP_COMMANDS:
         lines.append(help_command_line(row))
     return "\n".join(lines)
@@ -8611,7 +8617,7 @@ async def say_business_collect(ctx: commands.Context) -> None:
     await _reply_business(ctx, embed=embed)
 
 
-@bot.hybrid_group(name="бизнес", aliases=["биз"], description="Бизнес: инфо, покупка, сбор дохода", invoke_without_command=True)
+@bot.hybrid_group(name="бизнес", aliases=["биз"], description="Бизнес: инфо, покупка, сбор дохода", invoke_without_command=True, case_insensitive=True)
 @app_commands.guilds(MAIN_GUILD)
 async def business_cmd(ctx: commands.Context) -> None:
     await say_business_overview(ctx)
