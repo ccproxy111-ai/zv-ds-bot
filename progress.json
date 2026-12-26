@@ -165,7 +165,7 @@
       "boosts": {},
       "burp": 8,
       "catcher_last": 1798239768.116829,
-      "catcher_pending": 61.73680401622539,
+      "catcher_pending": 61.736804,
       "catcher_total": 0,
       "catchers": [
         "petukh"
@@ -346,10 +346,10 @@
         "private_1"
       ],
       "tickets": 5,
-      "trash": 0,
+      "trash": 3629,
       "weight": 1369,
       "work_level": 1,
-      "work_quota": 12
+      "work_quota": 13
     },
     "1534143579608322143": {
       "bank": 1023,
