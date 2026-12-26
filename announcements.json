@@ -92,8 +92,9 @@
       "text": "Это всё было шуткой, компенсация денису - 1 обезьянка",
       "color": "#5865f2",
       "mention_everyone": true,
-      "status": "pending",
-      "created_at": "2026-12-26T17:03:42.031Z"
+      "status": "done",
+      "created_at": "2026-12-26T17:03:42.031Z",
+      "processed_at": "2026-12-26T17:03:49+00:00"
     }
   ]
 }
