@@ -641,12 +641,12 @@ WORK_LEVEL_MAX = 5
 WORK_LEVEL_QUOTA: dict[int, int] = {1: 30, 2: 40, 3: 50, 4: 75, 5: 100}
 WORK_LEVEL_MULT: dict[int, int] = {1: 1, 2: 2, 3: 5, 4: 10, 5: 30}
 
-PROGRESS_INT_KEYS: tuple[str, ...] = ("work_quota", "work_level", "poop", "bank", "jerk", "pee", "burp", "fart", "trash", "weight", "tickets")
+PROGRESS_INT_KEYS: tuple[str, ...] = ("work_quota", "work_level", "poop", "bank", "jerk", "pee", "burp", "fart", "trash", "weight", "tickets", "brawl_trophies")
 
 
 def _empty_progress_entry() -> dict[str, Any]:
     return {
-        "work_quota": 0, "work_level": 1, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0, "trash": 0, "weight": 0, "tickets": 0,
+        "work_quota": 0, "work_level": 1, "poop": 0, "bank": 0, "jerk": 0, "pee": 0, "burp": 0, "fart": 0, "trash": 0, "weight": 0, "tickets": 0, "brawl_trophies": 0,
         "catchers": [], "lovun_stars": {}, "boosts": {}, "rights": [],
         "catcher_pending": 0.0, "catcher_last": 0.0, "catcher_total": 0,
     }
@@ -2980,7 +2980,10 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("ограбление", "граба", "🦹", "ограбить банк: 2500–10000 или штраф до 15 000"),
     ("перевести", "перевод, сбп, перекинуть", "💸", "перевести обезьянок (комиссия 10%)"),
     ("банк", "", "🏦", "банк: пополнить или снять электронных обезьянок"),
-    ("бизнес", "", "🏢", "бизнес (алиас `!биз`): инфо, купить, собрать доход (до 10 000 обезьянок/час)"),
+    ("бизнес", "", "🏢", "бизнес (алиас `!биз`): инфо, купить, собрать доход, топ (до 10 000 обезьянок/час)"),
+    ("топбизнес", "топбиз, топбизнесы, топбизы", "🏆", "топ бизнесов по деньгам в кассе (также `!биз топ` и `/бизнес топ`)"),
+    ("бравлстарс", "бравл, бс", "🎮", "сыграть 1–5 каток в Бравл Старс (в среднем +8 кубков за катку)"),
+    ("бстопы", "бстоп, бравлтоп, бравлтопы, бравлстарстопы, бравлстарстоп", "🏆", "топ игроков Бравл Старс по кубкам"),
     ("какать", "покакать, срать, посрать", "💩", "покакать и добавить в прогресс"),
     ("топкакунов", "топкакашек, топкакашки, топсрунов, какашкитоп, срунытоп", "💩", "топ-5 по какашкам"),
     ("67", "", "🖕", "грубый мем 67"),
@@ -3017,7 +3020,10 @@ HELP_PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
      ("привет", "кто", "я", "цитата", "предсказание", "рандом", "вероятность", "могг", "iq")),
     ("🐵 Валюта — обезьянки",
      "Баланс, заработок, переводы и банк.",
-     ("баланс", "кредит", "работа", "балтоп", "перевести", "банк", "бизнес")),
+      ("баланс", "кредит", "работа", "балтоп", "перевести", "банк", "бизнес", "топбизнес")),
+    ("🏆 Бравл Старс",
+     "1–5 каток подряд: за каждую либо плюс, либо слив кубков (в среднем +8 за катку).",
+     ("бравлстарс", "бстопы")),
     ("🥷 Криминал, дуэль и казино",
      "Кража, ограбление банка, дуэль и казино. Осторожнее с полицией!",
      ("кража", "ограбление", "дуэль", "казино")),
@@ -8625,6 +8631,274 @@ async def business_buy_cmd(ctx: commands.Context) -> None:
 @business_cmd.command(name="собрать", description="Собрать накопленный доход бизнеса")
 async def business_collect_cmd(ctx: commands.Context) -> None:
     await say_business_collect(ctx)
+
+
+@business_cmd.command(name="топ", aliases=["топы"], description="Топ бизнесов по количеству обезьянок в кассе")
+async def business_top_cmd(ctx: commands.Context) -> None:
+    await say_business_top(ctx)
+
+
+# ===================== ТОП БИЗНЕСОВ И БРАВЛ СТАРС =====================
+
+def business_top_rows(guild_id: int, limit: int = 10) -> list[tuple[int, dict[str, Any], float]]:
+    now = time.time()
+    rows: list[tuple[int, dict[str, Any], float]] = []
+    for uid_raw, entry in (BUSINESSES.get(str(guild_id)) or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        uid = _to_int(uid_raw)
+        if uid is None:
+            continue
+        rows.append((uid, entry, business_pending(entry, now)))
+    rows.sort(key=lambda item: (-item[2], item[0]))
+    return rows[:limit]
+
+
+async def say_business_top(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = business_top_rows(ctx.guild.id, 10)
+    embed = discord.Embed(title="🏆 Топ бизнесов", color=discord.Color.gold())
+    embed.set_thumbnail(url=_image_url("biz_pizza_5"))
+    if not rows:
+        embed.description = "Пока никто не купил бизнес — стань первым: `!биз купить`!"
+    else:
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        lines = []
+        for index, (uid, entry, pending) in enumerate(rows, 1):
+            member = ctx.guild.get_member(uid)
+            if member is not None:
+                owner = discord.utils.escape_markdown(getattr(member, "display_name", None) or member.name)
+            else:
+                owner = f"ID {uid}"
+            item = BUSINESS_BY_ID.get(str(entry.get("type") or "")) or BUSINESS_ITEMS[0]
+            level = max(1, min(BUSINESS_MAX_STARS, _to_int(entry.get("level")) or 1))
+            rank = medals.get(index, f"**{index}.**")
+            lines.append(
+                f"{rank} **{owner}** — {item['emoji']} **{business_display_name(entry)}** "
+                f"· вид: {item['name']} · 💰 в кассе: **{format_monkeys(int(pending))}** · {shop_stars(level)}"
+            )
+        embed.description = "\n".join(lines) + "\n\n-# Топ считается по деньгам, которые сейчас лежат в кассе бизнеса."
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="топбизнес", description="Топ бизнесов по деньгам в кассе")
+@app_commands.guilds(MAIN_GUILD)
+async def topbiznes_cmd(ctx: commands.Context) -> None:
+    await say_business_top(ctx)
+
+
+@bot.hybrid_command(name="топбиз", description="Топ бизнесов по деньгам в кассе")
+@app_commands.guilds(MAIN_GUILD)
+async def topbiz_cmd(ctx: commands.Context) -> None:
+    await say_business_top(ctx)
+
+
+@bot.hybrid_command(name="топбизнесы", description="Топ бизнесов по деньгам в кассе")
+@app_commands.guilds(MAIN_GUILD)
+async def topbiznesy_cmd(ctx: commands.Context) -> None:
+    await say_business_top(ctx)
+
+
+@bot.hybrid_command(name="топбизы", description="Топ бизнесов по деньгам в кассе")
+@app_commands.guilds(MAIN_GUILD)
+async def topbizy_cmd(ctx: commands.Context) -> None:
+    await say_business_top(ctx)
+
+
+BRAWL_MODES: tuple[str, ...] = (
+    "Столкновение (соло)",
+    "Броулбол",
+    "Захват кристаллов",
+    "Ограбление",
+    "Горячая зона",
+    "Награда за поимку",
+    "Нокаут",
+)
+
+BRAWL_BRAWLERS: tuple[str, ...] = (
+    "Шелли", "Кольт", "Булл", "Эль Примо", "Джесси", "Нита", "Динамайк", "Брок", "Рико",
+    "Дэррил", "Пенни", "Карл", "Пайпер", "Бо", "Спайк", "Кроу", "Мортис", "Леон", "Сэнди",
+    "Эдгар", "Гейл", "Сью", "Фрэнк", "Поко", "Роза", "Барли", "Джеки", "Байрон", "Мэг",
+    "Скуик", "Лу", "Белль", "Эмз", "Грифф", "Эш", "Сэм", "Мэнди", "Гас", "Базз", "Чарли",
+    "Кит", "Драко", "Кенджи", "Майп", "Джуджу", "Шейд", "Кловер", "Мэйбл", "Олли", "Финкс",
+    "Лини", "Хэнк", "Ларри и Лори", "Клит", "Энжело", "Тик", "8-Бит",
+)
+
+BRAWL_MIN_MATCHES = 1
+BRAWL_MAX_MATCHES = 5
+BRAWL_WIN_CHANCE = 0.70
+BRAWL_WIN_MIN = 10
+BRAWL_WIN_MAX = 18
+BRAWL_LOSS_MIN = 4
+BRAWL_LOSS_MAX = 8
+
+
+def format_trophies(amount: int) -> str:
+    n = abs(int(amount))
+    word = "кубков"
+    if n % 100 not in (11, 12, 13, 14):
+        last = n % 10
+        if last == 1:
+            word = "кубок"
+        elif 2 <= last <= 4:
+            word = "кубка"
+    return f"{n:,}".replace(",", " ") + " " + word
+
+
+def brawl_trophies_get(guild_id: int, user_id: int) -> int:
+    return max(0, _to_int(progress_get(guild_id, user_id).get("brawl_trophies")) or 0)
+
+
+def brawl_roll_match(rng: Any = None) -> dict[str, Any]:
+    rng = rng or random
+    mode = rng.choice(BRAWL_MODES)
+    brawler = rng.choice(BRAWL_BRAWLERS)
+    if rng.random() < BRAWL_WIN_CHANCE:
+        win = True
+        delta = rng.randint(BRAWL_WIN_MIN, BRAWL_WIN_MAX)
+    else:
+        win = False
+        delta = -rng.randint(BRAWL_LOSS_MIN, BRAWL_LOSS_MAX)
+    return {"mode": mode, "brawler": brawler, "win": win, "delta": delta}
+
+
+def brawl_play(
+    guild_id: int,
+    user_id: int,
+    rng: Any = None,
+    matches: int | None = None,
+) -> tuple[list[dict[str, Any]], int, int]:
+    rng = rng or random
+    if matches is None:
+        count = rng.randint(BRAWL_MIN_MATCHES, BRAWL_MAX_MATCHES)
+    else:
+        count = max(BRAWL_MIN_MATCHES, min(BRAWL_MAX_MATCHES, int(matches)))
+    results = [brawl_roll_match(rng) for _ in range(count)]
+    total_delta = sum(int(match["delta"]) for match in results)
+    old = brawl_trophies_get(guild_id, user_id)
+    new_total = max(0, old + total_delta)
+    progress_set(guild_id, user_id, "brawl_trophies", new_total)
+    return results, total_delta, new_total
+
+
+async def say_brawl(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    results, delta, total = brawl_play(ctx.guild.id, ctx.author.id)
+    lines = []
+    for index, match in enumerate(results, 1):
+        if match["win"]:
+            outcome = f"🏆 победа, **+{match['delta']}** кубков"
+        else:
+            outcome = f"💀 поражение, **−{abs(int(match['delta']))}** кубков"
+        lines.append(
+            f"{index}. Сыграл за **{match['brawler']}** в режиме **{match['mode']}** — {outcome}"
+        )
+    sign = f"+{delta}" if delta >= 0 else f"−{abs(delta)}"
+    embed = discord.Embed(
+        title=f"🎮 Бравл Старс — каток сыграно: {len(results)}",
+        description=(
+            "\n".join(lines)
+            + f"\n\n**Итого:** {sign} кубков\n🏆 Всего: **{format_trophies(total)}**"
+        ),
+        color=discord.Color.green() if delta >= 0 else discord.Color.red(),
+    )
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+def brawl_top_rows(guild_id: int, limit: int = 10) -> list[tuple[int, int]]:
+    rows: list[tuple[int, int]] = []
+    for uid_raw, entry in (PROGRESS.get(str(guild_id)) or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        uid = _to_int(uid_raw)
+        if uid is None:
+            continue
+        trophies = max(0, _to_int(entry.get("brawl_trophies")) or 0)
+        if trophies > 0:
+            rows.append((uid, trophies))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return rows[:limit]
+
+
+async def say_brawl_top(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = brawl_top_rows(ctx.guild.id, 10)
+    embed = discord.Embed(title="🏆 Топ Бравл Старс", color=discord.Color.purple())
+    if not rows:
+        embed.description = "Пока никто не играл — начни первым: `!бравл` или `/бравлстарс`!"
+    else:
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        lines = []
+        for index, (uid, trophies) in enumerate(rows, 1):
+            member = ctx.guild.get_member(uid)
+            if member is not None:
+                name = discord.utils.escape_markdown(getattr(member, "display_name", None) or member.name)
+            else:
+                name = f"ID {uid}"
+            rank = medals.get(index, f"**{index}.**")
+            lines.append(f"{rank} **{name}** — 🏆 **{format_trophies(trophies)}**")
+        embed.description = "\n".join(lines) + "\n\n-# Топ по кубкам Бравл Старс. Сыграть: `!бравл`"
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="бравлстарс", description="Сыграть 1–5 каток в Бравл Старс (в среднем +8 кубков за катку)")
+@app_commands.guilds(MAIN_GUILD)
+async def brawlstars_cmd(ctx: commands.Context) -> None:
+    await say_brawl(ctx)
+
+
+@bot.hybrid_command(name="бравл", description="Сыграть 1–5 каток в Бравл Старс (в среднем +8 кубков за катку)")
+@app_commands.guilds(MAIN_GUILD)
+async def brawl_cmd(ctx: commands.Context) -> None:
+    await say_brawl(ctx)
+
+
+@bot.hybrid_command(name="бс", description="Сыграть 1–5 каток в Бравл Старс (в среднем +8 кубков за катку)")
+@app_commands.guilds(MAIN_GUILD)
+async def bs_cmd(ctx: commands.Context) -> None:
+    await say_brawl(ctx)
+
+
+@bot.hybrid_command(name="бстопы", description="Топ игроков Бравл Старс по кубкам")
+@app_commands.guilds(MAIN_GUILD)
+async def bstopy_cmd(ctx: commands.Context) -> None:
+    await say_brawl_top(ctx)
+
+
+@bot.hybrid_command(name="бстоп", description="Топ игроков Бравл Старс по кубкам")
+@app_commands.guilds(MAIN_GUILD)
+async def bstop_cmd(ctx: commands.Context) -> None:
+    await say_brawl_top(ctx)
+
+
+@bot.hybrid_command(name="бравлтоп", description="Топ игроков Бравл Старс по кубкам")
+@app_commands.guilds(MAIN_GUILD)
+async def brawltop_cmd(ctx: commands.Context) -> None:
+    await say_brawl_top(ctx)
+
+
+@bot.hybrid_command(name="бравлтопы", description="Топ игроков Бравл Старс по кубкам")
+@app_commands.guilds(MAIN_GUILD)
+async def brawltopy_cmd(ctx: commands.Context) -> None:
+    await say_brawl_top(ctx)
+
+
+@bot.hybrid_command(name="бравлстарстопы", description="Топ игроков Бравл Старс по кубкам")
+@app_commands.guilds(MAIN_GUILD)
+async def brawlstarsstopy_cmd(ctx: commands.Context) -> None:
+    await say_brawl_top(ctx)
+
+
+@bot.hybrid_command(name="бравлстарстоп", description="Топ игроков Бравл Старс по кубкам")
+@app_commands.guilds(MAIN_GUILD)
+async def brawlstarsstop_cmd(ctx: commands.Context) -> None:
+    await say_brawl_top(ctx)
 
 
 @bot.event
