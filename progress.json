@@ -555,7 +555,7 @@
       "pee": 0,
       "poop": 5110,
       "rights": [],
-      "tickets": 10,
+      "tickets": 9,
       "trash": 0,
       "weight": 0,
       "work_level": 1,
@@ -579,7 +579,7 @@
       "trash": 0,
       "weight": 0,
       "work_level": 1,
-      "work_quota": 0
+      "work_quota": 1
     }
   }
 }
