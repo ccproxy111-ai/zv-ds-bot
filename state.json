@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-26T14:29:26+00:00",
+  "updated_at": "2026-12-26T14:39:39+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -285,6 +285,60 @@
     },
     {
       "name": "билеты",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бравл",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бравлстарс",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бравлстарстоп",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бравлстарстопы",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бравлтоп",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бравлтопы",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бс",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бстоп",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "бстопы",
       "description": "",
       "prefix": true,
       "slash": true
@@ -688,6 +742,30 @@
     {
       "name": "ссать",
       "description": "Поссать и добавить в прогресс",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топбиз",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топбизнес",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топбизнесы",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "топбизы",
+      "description": "",
       "prefix": true,
       "slash": true
     },
