@@ -14,11 +14,11 @@
       "pee": 9573,
       "poop": 40591,
       "rights": [],
-      "tickets": 1,
-      "trash": 0,
+      "tickets": 2,
+      "trash": 725,
       "weight": 7814,
       "work_level": 1,
-      "work_quota": 15
+      "work_quota": 16
     },
     "1069994346960662550": {
       "bank": 0,
@@ -165,7 +165,7 @@
       "boosts": {},
       "burp": 9,
       "catcher_last": 1798276346.8770695,
-      "catcher_pending": 82.05833746697489,
+      "catcher_pending": 82.058337,
       "catcher_total": 0,
       "catchers": [
         "petukh"
@@ -329,7 +329,7 @@
       "boosts": {},
       "burp": 3,
       "catcher_last": 1798243629.4192286,
-      "catcher_pending": 0.06070394065856988,
+      "catcher_pending": 0.060704,
       "catcher_total": 36,
       "catchers": [
         "petukh"
