@@ -248,6 +248,7 @@ HI_VARIANTS: tuple[str, ...] = (
 FORBIDDEN_REPLY = "Ты далбоёб? Ты не видишь как канал называется?"
 # Основной чат и канал, куда идти за командами (для приватной подсказки)
 MAIN_CHAT_ID = 1476683944257654894
+MAIN_CHAT_GUILD_ID = 1476682023534854256
 COMMANDS_CHANNEL_ID = 1495521312825933976
 MAIN_CHAT_COMMAND_REPLY_TEMPLATE = "Чтобы прописывать команды, зайди в чат {channel}"
 
@@ -1788,6 +1789,11 @@ def is_main_chat(channel: Any) -> bool:
         return False
     if getattr(channel, "id", None) == MAIN_CHAT_ID:
         return True
+    guild = getattr(channel, "guild", None)
+    if guild is not None and getattr(guild, "id", None) != MAIN_CHAT_GUILD_ID:
+        # На других (тестовых) серверах команды в «основном» канале не удаляем:
+        # правило про основной чат действует только на основном сервере.
+        return False
     return "основной" in (getattr(channel, "name", "") or "").casefold()
 
 
