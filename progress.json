@@ -544,7 +544,8 @@
     "1257434341030625432": {
       "bank": 0,
       "boosts": {
-        "casino": 5
+        "casino": 5,
+        "thief": 3
       },
       "burp": 0,
       "catcher_last": 1798293816.5531878,
