@@ -563,7 +563,7 @@
   .ticket-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .ticket-line[hidden] { display: none; }
   .ticket-line > label { width: 160px; color: var(--muted); font-size: 13px; }
-  .ticket-line select, .ticket-line input[type=number] { background: #1e1f22; color: #fff; border: 1px solid #4a4d55; border-radius: 8px; padding: 7px 10px; max-width: 420px; }
+  .ticket-line select, .ticket-line input[type=number], .ticket-line input[type=text] { background: #1e1f22; color: #fff; border: 1px solid #4a4d55; border-radius: 8px; padding: 7px 10px; max-width: 420px; }
   .ticket-row-status { padding: 8px 0; border-bottom: 1px dashed #3a3d43; font-size: 13px; }
   .ticket-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; margin-left: 6px; }
   .ticket-badge.pending { background: #3a3b16; color: #f0e68c; }
@@ -974,6 +974,32 @@
   var announcementsSearch = '';
   var announcementChannelMap = null;
   var annDraft = { title: '', text: '', color: '#5865f2', mention: true };
+  var gifts = [];
+  var giftsSha = null;
+  var giftsLoaded = false;
+  var giftsLoading = false;
+  var giftSending = false;
+  var giftNotice = '';
+  var giftNoticeType = '';
+  var giftDraft = { userId: '', choiceKey: 'other:ticket', quantity: 1, sender: 'Всевышняя глава' };
+  var newYearSending = false;
+  var newYearNotice = '';
+  var newYearNoticeType = '';
+  var newYearDraft = { channelId: '', sender: 'Всевышняя глава' };
+  var SITE_GIFT_CHOICES = [
+    { key: 'other:ticket', kind: 'other', id: 'ticket', name: '🎟️ Лотерейный билет', price: '1 000 🐵 за шт.', qty: true },
+    { key: 'other:bubble_tea', kind: 'other', id: 'bubble_tea', name: '🧋 Бабл ти', price: '500 🐵 за шт.', qty: true },
+    { key: 'monkeys:monkeys', kind: 'monkeys', id: 'monkeys', name: '🐵 Обезьянки', price: 'любое количество', qty: true },
+    { key: 'lovun:petukh', kind: 'lovun', id: 'petukh', name: '🐓 Ловун «Петух»', price: '5 000 🐵', qty: false },
+    { key: 'lovun:sobaka', kind: 'lovun', id: 'sobaka', name: '🐕 Ловун «Собака»', price: '15 000 🐵', qty: false },
+    { key: 'lovun:orel', kind: 'lovun', id: 'orel', name: '🦅 Ловун «Орёл»', price: '100 000 🐵', qty: false },
+    { key: 'lovun:drakon', kind: 'lovun', id: 'drakon', name: '🐉 Ловун «Дракон»', price: '1 000 000 🐵', qty: false },
+    { key: 'boost:casino', kind: 'boost', id: 'casino', name: '🎰 Буст «Ёбаный рот, этого казино»', price: '100 000 🐵', qty: false },
+    { key: 'boost:thief', kind: 'boost', id: 'thief', name: '🥷 Буст «Прирождённый вор»', price: '500 000 🐵', qty: false },
+    { key: 'boost:sniper', kind: 'boost', id: 'sniper', name: '🎯 Буст «Меткий стрелок»', price: '150 000 🐵', qty: false },
+    { key: 'right:slowmode', kind: 'right', id: 'slowmode', name: '🛡️ Право «Защита от медленного режима»', price: '7 777 🐵', qty: false },
+    { key: 'right:private_1', kind: 'right', id: 'private_1', name: '🔑 Право «Доступ в голосовой канал Приват - 1»', price: '33 333 🐵', qty: false }
+  ];
   var cdSearch = '';
   var cdOnlySet = false;
 
@@ -1632,7 +1658,9 @@
       { id: 'tickets', icon: '🎟️', title: 'Билеты' },
       { id: 'announcements', icon: '📣', title: 'Оповещения' },
       { id: 'logs', icon: '📝', title: 'Логи и прочее' },
-      { id: 'balances', icon: '🐵', title: 'Балансы' }
+      { id: 'balances', icon: '🐵', title: 'Балансы' },
+      { id: 'gifts', icon: '🎁', title: 'Подарки' },
+      { id: 'newyear', icon: '🎄', title: 'Новый год' }
     ];
     return tabs.map(function (t) {
       return '<button type="button" class="tab' + (activeTab === t.id ? ' active' : '') + '" data-tab="' + t.id + '">' + t.icon + ' ' + esc(t.title) + '</button>';
@@ -2448,6 +2476,268 @@
     '</div>';
   }
 
+  // ---------- gifts tab (gifts.json: подарки участникам и новогодний подарок) ----------
+  function siteGiftChoice(key) {
+    for (var i = 0; i < SITE_GIFT_CHOICES.length; i++) {
+      if (SITE_GIFT_CHOICES[i].key === key) return SITE_GIFT_CHOICES[i];
+    }
+    return null;
+  }
+
+  function ensureGiftsLoaded() {
+    if (!conn || giftsLoaded || giftsLoading) return;
+    giftsLoading = true;
+    getFile('gifts.json').then(function (res) {
+      giftsSha = res.sha || null;
+      var data = parseJsonSafe(res.text, {});
+      gifts = (data && Array.isArray(data.gifts)) ? data.gifts : [];
+      giftsLoaded = true;
+      giftsLoading = false;
+      if (activeTab === 'gifts' || activeTab === 'newyear') renderGuildPanel();
+    }).catch(function (err) {
+      giftsLoading = false;
+      giftNotice = 'Не удалось загрузить историю подарков: ' + (err && err.message ? err.message : err);
+      giftNoticeType = 'error';
+      if (activeTab === 'gifts' || activeTab === 'newyear') renderGuildPanel();
+    });
+  }
+
+  function reloadGifts() {
+    if (!conn || locked) return;
+    giftsLoaded = false;
+    giftsLoading = false;
+    giftNotice = '';
+    giftNoticeType = '';
+    newYearNotice = '';
+    newYearNoticeType = '';
+    ensureGiftsLoaded();
+  }
+
+  function submitGiftRequest(request, onSuccess, onError) {
+    getFile('gifts.json').then(function (res) {
+      var data = parseJsonSafe(res.text, {});
+      if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+      var list = Array.isArray(data.gifts) ? data.gifts : [];
+      list.push(request);
+      data.gifts = list.slice(-100);
+      return putFile('gifts.json', JSON.stringify(data, null, 2) + '\n', 'Заявка на подарок с сайта', res.sha).then(function (r2) {
+        if (r2.conflict) throw new Error('файл подарков одновременно изменён — попробуй ещё раз');
+        giftsSha = r2.sha;
+        gifts = data.gifts;
+        giftsLoaded = true;
+      });
+    }).then(onSuccess).catch(onError);
+  }
+
+  function refreshGiftsAfterDelay() {
+    setTimeout(function () {
+      if (!conn || locked) return;
+      getFile('gifts.json').then(function (res) {
+        var data = parseJsonSafe(res.text, {});
+        gifts = (data && Array.isArray(data.gifts)) ? data.gifts : [];
+        giftsSha = res.sha || null;
+        giftsLoaded = true;
+        if (activeTab === 'gifts' || activeTab === 'newyear') renderGuildPanel();
+      }).catch(function () {});
+    }, 6500);
+  }
+
+  function giftHistoryLabel(g) {
+    if (g.type === 'new_year_all') return '🎄 Новогодний подарок всем участникам';
+    var choice = siteGiftChoice(String(g.item_kind || '') + ':' + String(g.item_id || ''));
+    var itemName = choice ? choice.name : (String(g.item_kind || '') + ':' + String(g.item_id || ''));
+    var qty = Number(g.quantity) > 1 ? ' ×' + Number(g.quantity) : '';
+    return '🎁 ' + esc(itemName + qty) + ' → <code>' + esc(g.user_id || '?') + '</code>';
+  }
+
+  function giftHistoryHtml(limit, onlyNewYear) {
+    var list = (gifts || []).filter(function (g) { return onlyNewYear ? g.type === 'new_year_all' : true; });
+    return list.slice(-limit).reverse().map(function (g) {
+      var st = String(g.status || 'pending');
+      var badge = st === 'done' ? '<span class="ticket-badge done">выполнено</span>' : (st === 'error' ? '<span class="ticket-badge error">ошибка</span>' : '<span class="ticket-badge pending">ожидает</span>');
+      var res = g.result ? ' <span class="muted small">(' + esc(g.result) + ')</span>' : (g.error ? ' <span class="muted small">(' + esc(g.error) + ')</span>' : '');
+      return '<div class="ticket-row-status">' + giftHistoryLabel(g) + ' · ' + esc(fmtDate(g.created_at) || g.created_at || '') + badge + res + '</div>';
+    }).join('');
+  }
+
+  function submitSiteGift() {
+    if (!conn || !selectedGuildId || locked || giftSending) return;
+    var guild = currentGuildObj();
+    var members = guildMembers(guild);
+    if (!giftDraft.userId || !members.some(function (m) { return String(m.id) === String(giftDraft.userId); })) {
+      giftDraft.userId = members.length ? String(members[0].id) : '';
+    }
+    var choice = siteGiftChoice(giftDraft.choiceKey);
+    if (!giftDraft.userId) {
+      giftNotice = 'Сначала выбери пользователя.';
+      giftNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+      return;
+    }
+    if (!choice) {
+      giftNotice = 'Выбери, что подарить.';
+      giftNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+      return;
+    }
+    var qty = 1;
+    if (choice.qty) {
+      qty = Math.round(Number(giftDraft.quantity));
+      if (!isFinite(qty) || qty < 1 || qty > 1000000000) {
+        giftNotice = 'Введи целое количество от 1.';
+        giftNoticeType = 'error';
+        playSound('error');
+        renderGuildPanel();
+        return;
+      }
+    }
+    var sender = String(giftDraft.sender || '').trim().slice(0, 80) || 'Всевышняя глава';
+    var request = {
+      id: String(Date.now()) + '-' + Math.floor(Math.random() * 10000),
+      type: 'gift',
+      guild_id: String(selectedGuildId),
+      user_id: String(giftDraft.userId),
+      item_kind: choice.kind,
+      item_id: choice.id,
+      quantity: qty,
+      sender: sender,
+      status: 'pending',
+      created_at: new Date().toISOString()
+    };
+    giftSending = true;
+    giftNotice = 'Отправляю заявку…';
+    giftNoticeType = '';
+    playSound('click');
+    renderGuildPanel();
+    submitGiftRequest(request, function () {
+      giftSending = false;
+      giftNotice = 'Заявка отправлена: бот выдаст подарок и напишет получателю в личные сообщения от имени «' + sender + '».';
+      giftNoticeType = 'ok';
+      playSound('ok');
+      renderGuildPanel();
+      refreshGiftsAfterDelay();
+    }, function (err) {
+      giftSending = false;
+      giftNotice = 'Не отправлено: ' + (err && err.message ? err.message : err);
+      giftNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+    });
+  }
+
+  function renderGiftsTab(guild, channels) {
+    if (!draft) return '';
+    ensureGiftsLoaded();
+    var members = guildMembers(guild);
+    if (!giftDraft.userId || !members.some(function (m) { return String(m.id) === String(giftDraft.userId); })) {
+      giftDraft.userId = members.length ? String(members[0].id) : '';
+    }
+    if (!siteGiftChoice(giftDraft.choiceKey)) giftDraft.choiceKey = SITE_GIFT_CHOICES[0].key;
+    if (!giftDraft.sender) giftDraft.sender = 'Всевышняя глава';
+    var userOpts = members.map(function (m) {
+      return '<option value="' + esc(m.id) + '"' + (String(m.id) === String(giftDraft.userId) ? ' selected' : '') + '>@' + esc(m.name) + '</option>';
+    }).join('');
+    var itemOpts = SITE_GIFT_CHOICES.map(function (c) {
+      return '<option value="' + esc(c.key) + '"' + (c.key === giftDraft.choiceKey ? ' selected' : '') + '>' + esc(c.name + ' — ' + c.price) + '</option>';
+    }).join('');
+    var choice = siteGiftChoice(giftDraft.choiceKey) || SITE_GIFT_CHOICES[0];
+    var qty = Math.max(1, Math.min(1000000000, Math.round(Number(giftDraft.quantity) || 1)));
+    var notice = giftNotice ? '<div class="ticket-notice ' + esc(giftNoticeType || '') + '">' + esc(giftNotice) + '</div>' : '';
+    var history = giftHistoryHtml(12, false);
+    return '<div class="tab-panel">' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>🎁 Подарить участнику</h2>' +
+          '<div class="ch-actions"><button type="button" class="btn small ghost" data-act="gifts-reload">🔄 Обновить статус</button></div>' +
+        '</div>' +
+        '<p class="card-sub">Выбери пользователя и подарок. Заявка уходит в <code>gifts.json</code>, бот обрабатывает её за ~5 секунд и пишет получателю в личные сообщения, кто и что ему подарил. Для ловунов, бустов и прав подарок не пройдёт, если у получателя это уже есть.</p>' +
+        '<div class="ticket-form">' +
+          '<div class="ticket-line"><label for="giftUser">Кому подарить</label><select id="giftUser">' + userOpts + '</select></div>' +
+          '<div class="ticket-line"><label for="giftItem">Что подарить</label><select id="giftItem">' + itemOpts + '</select></div>' +
+          '<div class="ticket-line"><label for="giftQuantity">Количество</label><input id="giftQuantity" type="number" min="1" max="1000000000" step="1" value="' + esc(String(qty)) + '"' + (choice.qty ? '' : ' disabled') + '><span class="muted small">' + esc(choice.qty ? 'Для билетов, Бабл ти и обезьянок' : 'Для этого товара — 1 шт.') + '</span></div>' +
+          '<div class="ticket-line"><label for="giftSender">От кого подарок</label><input id="giftSender" type="text" maxlength="80" value="' + esc(giftDraft.sender) + '"><span class="muted small">Так будет подписано ЛС получателю</span></div>' +
+          '<div class="ticket-line"><button type="button" class="btn primary" data-act="gift-send"' + (giftSending ? ' disabled' : '') + '>🎁 Подарить</button></div>' +
+        '</div>' + notice +
+      '</section>' +
+      '<section class="card"><div class="card-head"><h2>Последние подарки</h2></div>' + (history || '<div class="muted small">Подарков ещё не было.</div>') + '</section>' +
+    '</div>';
+  }
+
+  function submitNewYearGift() {
+    if (!conn || !selectedGuildId || locked || newYearSending) return;
+    var guild = currentGuildObj();
+    var channels = (guild && Array.isArray(guild.channels)) ? guild.channels : [];
+    if (!newYearDraft.channelId || !channels.some(function (c) { return String(c.id) === String(newYearDraft.channelId); })) {
+      newYearDraft.channelId = resolvedAnnouncementChannel(guild, channels);
+    }
+    if (!newYearDraft.channelId) {
+      newYearNotice = 'Сначала выбери канал оповещений.';
+      newYearNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+      return;
+    }
+    var sender = String(newYearDraft.sender || '').trim().slice(0, 80) || 'Всевышняя глава';
+    var request = {
+      id: String(Date.now()) + '-' + Math.floor(Math.random() * 10000),
+      type: 'new_year_all',
+      guild_id: String(selectedGuildId),
+      channel_id: String(newYearDraft.channelId),
+      sender: sender,
+      status: 'pending',
+      created_at: new Date().toISOString()
+    };
+    newYearSending = true;
+    newYearNotice = 'Отправляю заявку…';
+    newYearNoticeType = '';
+    playSound('click');
+    renderGuildPanel();
+    submitGiftRequest(request, function () {
+      newYearSending = false;
+      newYearNotice = 'Заявка отправлена: бот выдаст всем по 3000 обезьянок, 5 билетов, обнулит кулдауны и напишет в канал оповещений.';
+      newYearNoticeType = 'ok';
+      playSound('ok');
+      renderGuildPanel();
+      refreshGiftsAfterDelay();
+    }, function (err) {
+      newYearSending = false;
+      newYearNotice = 'Не отправлено: ' + (err && err.message ? err.message : err);
+      newYearNoticeType = 'error';
+      playSound('error');
+      renderGuildPanel();
+    });
+  }
+
+  function renderNewYearTab(guild, channels) {
+    if (!draft) return '';
+    ensureGiftsLoaded();
+    if (!newYearDraft.channelId || !channels.some(function (c) { return String(c.id) === String(newYearDraft.channelId); })) {
+      newYearDraft.channelId = resolvedAnnouncementChannel(guild, channels);
+    }
+    if (!newYearDraft.sender) newYearDraft.sender = 'Всевышняя глава';
+    var channelOpts = channels.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (String(c.id) === String(newYearDraft.channelId) ? ' selected' : '') + '># ' + esc(c.name) + '</option>';
+    }).join('');
+    var notice = newYearNotice ? '<div class="ticket-notice ' + esc(newYearNoticeType || '') + '">' + esc(newYearNotice) + '</div>' : '';
+    var history = giftHistoryHtml(8, true);
+    return '<div class="tab-panel">' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>🎄 Новогодний подарок всем</h2>' +
+          '<div class="ch-actions"><button type="button" class="btn small ghost" data-act="newyear-reload">🔄 Обновить статус</button></div>' +
+        '</div>' +
+        '<p class="card-sub">Одна кнопка — и каждый участник сервера получает новогодний подарок. В выбранном канале оповещений бот опубликует, что входит в подарок и кто подарил его всем.</p>' +
+        '<div class="ticket-form">' +
+          '<div class="ticket-line"><label>Что в подарке</label><span>🐵 <b>3 000 обезьянок</b> · 🎟️ <b>5 лотерейных билетов</b> · ⏳ <b>обнуление всех кулдаунов</b></span></div>' +
+          '<div class="ticket-line"><label for="newYearChannel">Канал оповещений</label><select id="newYearChannel">' + channelOpts + '</select></div>' +
+          '<div class="ticket-line"><label for="newYearSender">От кого подарок</label><input id="newYearSender" type="text" maxlength="80" value="' + esc(newYearDraft.sender) + '"></div>' +
+          '<div class="ticket-line"><button type="button" class="btn primary" data-act="newyear-send"' + (newYearSending ? ' disabled' : '') + '>🎄 Выдать новогодний подарок всем</button></div>' +
+        '</div>' + notice +
+      '</section>' +
+      '<section class="card"><div class="card-head"><h2>Последние новогодние подарки</h2></div>' + (history || '<div class="muted small">Новогодний подарок ещё не выдавался.</div>') + '</section>' +
+    '</div>';
+  }
+
   // ---------- balances tab (site-only editing of monkeys in balances.json) ----------
   function parseBalanceInput(raw) {
     var text = String(raw == null ? '' : raw).trim();
@@ -2733,6 +3023,8 @@
     else if (activeTab === 'tickets') content = renderTicketsTab(guild, channels);
     else if (activeTab === 'announcements') content = renderAnnouncementsTab(guild, channels);
     else if (activeTab === 'balances') content = renderBalancesTab(guild);
+    else if (activeTab === 'gifts') content = renderGiftsTab(guild, channels);
+    else if (activeTab === 'newyear') content = renderNewYearTab(guild, channels);
     else if (activeTab === 'logs') content = renderLogsTab(guild, channels);
     else { activeTab = 'automod'; content = renderAutomodTab(guild, channels); }
 
@@ -3003,6 +3295,12 @@
       grantTicketsNow();
     } else if (act === 'tickets-reload') {
       reloadTicketGrants();
+    } else if (act === 'gift-send') {
+      submitSiteGift();
+    } else if (act === 'newyear-send') {
+      submitNewYearGift();
+    } else if (act === 'gifts-reload' || act === 'newyear-reload') {
+      reloadGifts();
     } else if (act === 'bal-save') {
       saveBalancesNow();
     } else if (act === 'bal-reload') {
@@ -3061,6 +3359,22 @@
       t.value = String(ticketDraft.count);
       return;
     }
+    if (t.matches('#giftUser')) { giftDraft.userId = t.value || ''; return; }
+    if (t.matches('#giftItem')) {
+      giftDraft.choiceKey = t.value || SITE_GIFT_CHOICES[0].key;
+      var gchoice = siteGiftChoice(giftDraft.choiceKey);
+      if (gchoice && !gchoice.qty) giftDraft.quantity = 1;
+      renderGuildPanel();
+      return;
+    }
+    if (t.matches('#giftQuantity')) {
+      giftDraft.quantity = Math.max(1, Math.min(1000000000, Math.round(Number(t.value) || 1)));
+      t.value = String(giftDraft.quantity);
+      return;
+    }
+    if (t.matches('#giftSender')) { giftDraft.sender = t.value || ''; return; }
+    if (t.matches('#newYearChannel')) { newYearDraft.channelId = t.value || ''; renderGuildPanel(); return; }
+    if (t.matches('#newYearSender')) { newYearDraft.sender = t.value || ''; return; }
     if (t.matches('input[data-key]')) {
       var key = t.dataset.key;
       var val = t.checked;
@@ -3181,6 +3495,8 @@
       updateAnnPreview();
       return;
     }
+    if (t.matches('#giftSender')) { giftDraft.sender = t.value || ''; return; }
+    if (t.matches('#newYearSender')) { newYearDraft.sender = t.value || ''; return; }
     if (t.matches('#balSearch')) {
       balanceSearch = t.value || '';
       var bq = balanceSearch.trim().toLowerCase();
@@ -3237,6 +3553,12 @@
     announcementsNotice = '';
     announcementsNoticeType = '';
     announcementsSearch = '';
+    giftNotice = '';
+    giftNoticeType = '';
+    giftDraft = { userId: '', choiceKey: 'other:ticket', quantity: 1, sender: 'Всевышняя глава' };
+    newYearNotice = '';
+    newYearNoticeType = '';
+    newYearDraft = { channelId: '', sender: 'Всевышняя глава' };
     cdSearch = '';
     cdOnlySet = false;
     dirty = false;
@@ -3352,7 +3674,7 @@
   try { var s = localStorage.getItem(LS_SOUND); if (s === '0') soundOn = false; } catch (e) { soundOn = true; }
   try {
     var t0 = localStorage.getItem(LS_TAB);
-    if (t0 && ['automod', 'commands', 'cooldowns', 'chances', 'tickets', 'announcements', 'logs', 'balances'].indexOf(t0) >= 0) activeTab = t0;
+    if (t0 && ['automod', 'commands', 'cooldowns', 'chances', 'tickets', 'announcements', 'logs', 'balances', 'gifts', 'newyear'].indexOf(t0) >= 0) activeTab = t0;
   } catch (e) {}
   applySoundUi();
   var saved = null;
