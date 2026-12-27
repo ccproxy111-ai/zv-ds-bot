@@ -5180,6 +5180,20 @@ async def say_open_ticket(ctx: commands.Context) -> None:
 # ===================== ВЫДАЧА ЛОТЕРЕЙНЫХ БИЛЕТОВ С САЙТА =====================
 
 TICKET_GRANTS_PATH = os.getenv("TICKET_GRANTS_PATH", "ticket_grants.json").strip() or "ticket_grants.json"
+SITE_FILE_ETAGS: dict[str, str] = {}
+
+
+async def _get_site_file_cached(path: str) -> tuple[str | None, str | None, bool]:
+    """GET файла заявки с ETag: неизменённые файлы не скачиваются и не парсятся заново."""
+    etag = SITE_FILE_ETAGS.get(path)
+    text, sha, new_etag, not_modified = await bot.store.get_file(path, etag)
+    if not_modified:
+        return None, None, True
+    if new_etag:
+        SITE_FILE_ETAGS[path] = new_etag
+    else:
+        SITE_FILE_ETAGS.pop(path, None)
+    return text, sha, False
 
 
 def _grant_channel(guild: discord.Guild, channel_id: Any) -> discord.TextChannel | None:
@@ -5243,8 +5257,8 @@ async def apply_ticket_grant(guild: Any, grant: dict[str, Any]) -> bool:
 async def process_pending_ticket_grants() -> bool:
     if bot.store is None or not bot.is_ready():
         return False
-    text, sha, _etag, _not_modified = await bot.store.get_file(TICKET_GRANTS_PATH)
-    if not text:
+    text, sha, not_modified = await _get_site_file_cached(TICKET_GRANTS_PATH)
+    if not_modified or not text:
         return False
     try:
         data = json.loads(text)
@@ -5277,6 +5291,7 @@ async def process_pending_ticket_grants() -> bool:
             "Выдача лотерейных билетов с сайта",
             sha,
         )
+        SITE_FILE_ETAGS.pop(TICKET_GRANTS_PATH, None)
     return changed
 
 
@@ -5350,8 +5365,8 @@ async def apply_announcement(guild: Any, item: dict[str, Any]) -> str | None:
 async def process_pending_announcements() -> bool:
     if bot.store is None or not bot.is_ready():
         return False
-    text, sha, _etag, _not_modified = await bot.store.get_file(ANNOUNCEMENTS_PATH)
-    if not text:
+    text, sha, not_modified = await _get_site_file_cached(ANNOUNCEMENTS_PATH)
+    if not_modified or not text:
         return False
     try:
         data = json.loads(text)
@@ -5403,6 +5418,7 @@ async def process_pending_announcements() -> bool:
         )
         if not ok:
             log.warning("Не удалось сохранить статусы оповещений в %s (конфликт SHA)", ANNOUNCEMENTS_PATH)
+        SITE_FILE_ETAGS.pop(ANNOUNCEMENTS_PATH, None)
     return changed
 
 
@@ -5424,8 +5440,8 @@ async def process_pending_gifts() -> bool:
     """Обрабатывает заявки на подарки и новогодний подарок из gifts.json."""
     if bot.store is None or not bot.is_ready():
         return False
-    text, sha, _etag, _not_modified = await bot.store.get_file(GIFTS_PATH)
-    if not text:
+    text, sha, not_modified = await _get_site_file_cached(GIFTS_PATH)
+    if not_modified or not text:
         return False
     try:
         data = json.loads(text)
@@ -5478,6 +5494,7 @@ async def process_pending_gifts() -> bool:
         )
         if not saved:
             log.warning("Не удалось сохранить статусы подарков в %s (конфликт SHA)", GIFTS_PATH)
+        SITE_FILE_ETAGS.pop(GIFTS_PATH, None)
     return changed
 
 
@@ -6864,6 +6881,7 @@ async def apply_new_year_gift(guild: Any, item: dict[str, Any]) -> tuple[bool, s
         mark_cooldowns_dirty()
     safe_sender = discord.utils.escape_markdown(sender_label)
     text = (
+        "@everyone\n"
         f"🎄 **Новогодний подарок от {safe_sender} — всем участникам!**\n\n"
         "🎁 Что в подарке:\n"
         f"• 🐵 **{format_monkeys(NEW_YEAR_GIFT_MONKEYS)}** каждому\n"
@@ -6872,7 +6890,7 @@ async def apply_new_year_gift(guild: Any, item: dict[str, Any]) -> tuple[bool, s
         f"🎅 **{safe_sender}** подарил(а) этот подарок всем! С праздником! 🎁"
     )
     try:
-        await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+        await channel.send(text, allowed_mentions=discord.AllowedMentions(everyone=True))
     except discord.Forbidden:
         return False, "нет прав писать в канал оповещений"
     except discord.HTTPException:
@@ -6980,34 +6998,34 @@ class ShopTicketModal(discord.ui.Modal):
                 pass
 
 
-class ShopGiftModal(discord.ui.Modal):
-    """Окно подарка: выбор участника сервера и (для «Прочего») количества."""
+class ShopGiftQuantityModal(discord.ui.Modal):
+    """Второй шаг подарка из «Прочего»: количество (в модалке только TextInput)."""
 
-    def __init__(self, shop_view: "ShopView", kind: str, item_id: str) -> None:
-        item = shop_gift_item_info(kind, item_id) or {"name": "подарок"}
+    def __init__(
+        self,
+        shop_view: "ShopView",
+        kind: str,
+        item_id: str,
+        recipient_id: int,
+        recipient_name: str = "",
+    ) -> None:
+        item = shop_gift_item_info(kind, item_id) or {"name": "подарок", "price": 0}
         super().__init__(title=f"Подарить · {item['name']}"[:45])
         self.shop_view = shop_view
         self.kind = kind
         self.item_id = item_id
-        self.user_select = discord.ui.UserSelect(
-            placeholder="Кому подарить? Выбери участника сервера",
-            min_values=1,
-            max_values=1,
+        self.recipient_id = int(recipient_id)
+        self.recipient_name = recipient_name
+        price = int(item.get("price") or 0)
+        self.quantity_input = discord.ui.TextInput(
+            label="Сколько штук подарить?",
+            placeholder=f"1 шт = {format_monkeys(price)}",
+            default="1",
+            min_length=1,
+            max_length=9,
             required=True,
         )
-        self.add_item(self.user_select)
-        self.quantity_input: discord.ui.TextInput | None = None
-        if kind == "other":
-            price = int(item.get("price") or 0)
-            self.quantity_input = discord.ui.TextInput(
-                label="Сколько штук подарить?",
-                placeholder=f"1 шт = {format_monkeys(price)}",
-                default="1",
-                min_length=1,
-                max_length=9,
-                required=True,
-            )
-            self.add_item(self.quantity_input)
+        self.add_item(self.quantity_input)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.shop_view.user.id:
@@ -7018,34 +7036,22 @@ class ShopGiftModal(discord.ui.Modal):
             except discord.HTTPException:
                 pass
             return
-        values = list(getattr(self.user_select, "values", []) or [])
-        if not values:
+        raw = str(self.quantity_input.value or "").strip().replace(" ", "")
+        if not raw.isdigit() or int(raw) < 1:
             try:
                 await interaction.response.send_message(
-                    "🎁 Выбери участника сервера, кому подарить.", ephemeral=True
+                    "🎁 Введи целое число штук от 1.", ephemeral=True
                 )
             except discord.HTTPException:
                 pass
             return
-        qty = 1
-        if self.kind == "other" and self.quantity_input is not None:
-            raw = str(self.quantity_input.value or "").strip().replace(" ", "")
-            if not raw.isdigit() or int(raw) < 1:
-                try:
-                    await interaction.response.send_message(
-                        "🎁 Введи целое число штук от 1.", ephemeral=True
-                    )
-                except discord.HTTPException:
-                    pass
-                return
-            qty = int(raw)
         ok, note = await gift_shop_item(
             self.shop_view.guild,
             self.shop_view.user,
-            int(values[0].id),
+            self.recipient_id,
             self.kind,
             self.item_id,
-            qty,
+            int(raw),
         )
         if not ok:
             try:
@@ -7055,14 +7061,90 @@ class ShopGiftModal(discord.ui.Modal):
             except discord.HTTPException:
                 pass
             return
-        new_view = ShopView(
-            self.shop_view.guild, self.shop_view.user, self.shop_view.category, note=note
-        )
-        new_view.message = getattr(interaction, "message", None) or self.shop_view.message
         try:
-            await interaction.response.edit_message(view=new_view)
+            await interaction.response.edit_message(
+                content=note, view=None, allowed_mentions=discord.AllowedMentions.none()
+            )
         except discord.HTTPException:
-            log.exception("Не удалось обновить магазин после подарка")
+            log.exception("Не удалось обновить окно подарка после выдачи")
+            try:
+                await interaction.followup.send(
+                    note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException:
+                pass
+
+
+class ShopGiftRecipientView(discord.ui.View):
+    """Окно выбора получателя подарка (UserSelect в обычном View, не в модалке)."""
+
+    def __init__(self, shop_view: "ShopView", kind: str, item_id: str) -> None:
+        super().__init__(timeout=300)
+        self.shop_view = shop_view
+        self.kind = kind
+        self.item_id = item_id
+        self.user_select = discord.ui.UserSelect(
+            placeholder="Кому подарить? Выбери участника сервера",
+            min_values=1,
+            max_values=1,
+            required=True,
+        )
+        self.user_select.callback = self._on_select
+        self.add_item(self.user_select)
+
+    async def _on_select(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.shop_view.user.id:
+            try:
+                await interaction.response.send_message(
+                    "🛒 Это чужое окно подарка! Открой свой магазин: `!магазин`.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        values = list(getattr(self.user_select, "values", []) or [])
+        if not values:
+            try:
+                await interaction.response.send_message(
+                    "🎁 Выбери участника сервера из списка.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        target = values[0]
+        recipient_id = int(getattr(target, "id", 0))
+        recipient_name = str(getattr(target, "display_name", None) or getattr(target, "name", None) or "")
+        if self.kind == "other":
+            try:
+                await interaction.response.send_modal(
+                    ShopGiftQuantityModal(
+                        self.shop_view, self.kind, self.item_id, recipient_id, recipient_name
+                    )
+                )
+            except discord.HTTPException:
+                log.exception("Не удалось открыть окно количества подарка")
+            return
+        ok, note = await gift_shop_item(
+            self.shop_view.guild,
+            self.shop_view.user,
+            recipient_id,
+            self.kind,
+            self.item_id,
+            1,
+        )
+        if not ok:
+            try:
+                await interaction.response.send_message(
+                    note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException:
+                pass
+            return
+        try:
+            await interaction.response.edit_message(
+                content=note, view=None, allowed_mentions=discord.AllowedMentions.none()
+            )
+        except discord.HTTPException:
+            log.exception("Не удалось обновить окно выбора получателя после подарка")
             try:
                 await interaction.followup.send(
                     note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
@@ -7318,7 +7400,21 @@ class ShopView(discord.ui.LayoutView):
         async def callback(interaction: discord.Interaction) -> None:
             if not await self._guard(interaction):
                 return
-            await interaction.response.send_modal(ShopGiftModal(self, kind, item_id))
+            item = shop_gift_item_info(kind, item_id) or {"name": "подарок", "emoji": "🎁"}
+            hint = (
+                "Выбери получателя — после выбора укажешь количество."
+                if kind == "other"
+                else "Выбери получателя из списка сервера."
+            )
+            try:
+                await interaction.response.send_message(
+                    f"🎁 **Подарок: {item['emoji']} {item['name']}**\n{hint}",
+                    view=ShopGiftRecipientView(self, kind, item_id),
+                    ephemeral=True,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException:
+                log.exception("Не удалось открыть окно выбора получателя подарка")
         return callback
 
     def _make_buy(self, kind: str, item_id: str):
