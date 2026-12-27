@@ -3012,7 +3012,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("мусор", "", "🗑️", "показать мусор и продать его"),
     ("билет", "билеты", "🎟️", "сколько у тебя лотерейных билетов"),
     ("билет-открыть", "", "🎟️", "открыть лотерейный билет (3 кнопки, приз до 5 000 обезьянок)"),
-    ("магазин", "шоп, магаз", "🛒", "магазин: ловуны, бусты и права"),
+    ("магазин", "шоп, магаз", "🛒", "магазин: ловуны, бусты, права и прочее (билеты, Бабл ти)"),
     ("ловун", "", "🐾", "ловуны: доход, улучшение и сбор обезьянок"),
     ("бусты", "", "⭐", "твои активные бусты и их статы"),
     ("команды", "", "📖", "список команд"),
@@ -3036,8 +3036,8 @@ HELP_PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("🗑️ Мусор и 🎟️ билеты",
      "Собирай мусор и сдавай его на обезьянок: 100 г = 10 обезьянок. С шансом 40% в мусоре найдётся лотерейный билет!",
      ("собрать", "мусор", "билет", "билет-открыть")),
-    ("🛒 Магазин, ловуны, бусты и права",
-     "Ловуны приносят обезьянок каждый час, бусты усиливают тебя, права дают личные привилегии.",
+    ("🛒 Магазин, ловуны, бусты, права и прочее",
+     "Ловуны приносят обезьянок каждый час, бусты усиливают тебя, права дают личные привилегии, а в «Прочем» — лотерейные билеты и Бабл ти.",
      ("магазин", "ловун", "бусты")),
     ("💩 Какашки и 💦 дрочка",
      "Большие дела и громкие результаты.",
@@ -5963,8 +5963,104 @@ async def maybe_chat_reply(message: discord.Message) -> None:
 
 # ===================== МАГАЗИН: ЛОВУНЫ, БУСТЫ И ПРАВА =====================
 
-SHOP_CATEGORIES = ("lovuny", "boosts", "rights")
-SHOP_CAT_TITLES = {"lovuny": "🐾 Ловуны", "boosts": "⭐ Бусты", "rights": "🛡️ Права"}
+SHOP_CATEGORIES = ("lovuny", "boosts", "rights", "other")
+SHOP_CAT_TITLES = {
+    "lovuny": "🐾 Ловуны",
+    "boosts": "⭐ Бусты",
+    "rights": "🛡️ Права",
+    "other": "📦 Прочее",
+}
+
+TICKET_SHOP_PRICE = 1000
+BUBBLE_TEA_PRICE = 500
+BUBBLE_TEA_REDUCTION_SECONDS = 600
+BUBBLE_TEA_MIN_COOLDOWN_SECONDS = 600
+SHOP_OTHER_ITEMS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "ticket",
+        "emoji": "🎟️",
+        "name": "Лотерейный билет",
+        "price": TICKET_SHOP_PRICE,
+        "desc": "Билет для лотереи: 3 кнопки, приз до 5 000 обезьянок. Можно покупать сколько угодно.",
+    },
+    {
+        "id": "bubble_tea",
+        "emoji": "🧋",
+        "name": "Бабл ти",
+        "price": BUBBLE_TEA_PRICE,
+        "desc": "Уменьшает все твои активные кулдауны команд с кулдауном от 10 минут на 10 минут. Можно покупать сколько угодно раз.",
+    },
+)
+SHOP_OTHER_BY_ID = {item["id"]: item for item in SHOP_OTHER_ITEMS}
+
+
+def buy_lottery_tickets(guild_id: int, user_id: int, quantity: int) -> tuple[bool, str]:
+    quantity = int(quantity)
+    if quantity < 1:
+        return False, "Количество билетов должно быть целым числом от 1."
+    cost = quantity * TICKET_SHOP_PRICE
+    balance = balance_get(guild_id, user_id)
+    if balance < cost:
+        return False, (
+            f"🐵 Недостаточно обезьянок: {format_tickets(quantity)} стоят **{format_monkeys(cost)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    balance_add(guild_id, user_id, -cost)
+    total = progress_add(guild_id, user_id, "tickets", quantity)
+    return True, (
+        f"✅ Куплено **{format_tickets(quantity)}** за **{format_monkeys(cost)}**. "
+        f"Теперь у тебя **{format_tickets(total)}**.\n"
+        f"🐵 Баланс: **{format_monkeys(balance_get(guild_id, user_id))}**"
+    )
+
+
+def bubble_tea_affected_cooldowns(guild_id: int, user_id: int) -> list[tuple[tuple[int, int, str], str, float]]:
+    """Активные кулдауны пользователя, у команд которых настроенный кулдаун >= 10 минут."""
+    cfg = guild_config(guild_id)
+    now = time.time()
+    affected: list[tuple[tuple[int, int, str], str, float]] = []
+    for (gid, uid, name), deadline in list(COMMAND_COOLDOWNS.items()):
+        if gid != int(guild_id) or uid != int(user_id) or deadline <= now:
+            continue
+        configured = cooldown_get(cfg, name)
+        if configured <= 0 and " " in name:
+            # Подкоманды групп используют кулдаун группы (как в check_named_cooldown).
+            configured = cooldown_get(cfg, name.split(" ", 1)[0])
+        if configured >= BUBBLE_TEA_MIN_COOLDOWN_SECONDS:
+            affected.append(((gid, uid, name), name, deadline))
+    return affected
+
+
+def buy_bubble_tea(guild_id: int, user_id: int) -> tuple[bool, str]:
+    affected = bubble_tea_affected_cooldowns(guild_id, user_id)
+    if not affected:
+        return False, (
+            "🧋 У тебя нет активных кулдаунов команд от 10 минут — Бабл ти сейчас не нужен, "
+            "обезьянки не списаны."
+        )
+    balance = balance_get(guild_id, user_id)
+    if balance < BUBBLE_TEA_PRICE:
+        return False, (
+            f"🐵 Недостаточно обезьянок: Бабл ти стоит **{format_monkeys(BUBBLE_TEA_PRICE)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    now = time.time()
+    ended = 0
+    for key, _name, deadline in affected:
+        new_deadline = deadline - BUBBLE_TEA_REDUCTION_SECONDS
+        if new_deadline <= now:
+            COMMAND_COOLDOWNS.pop(key, None)
+            ended += 1
+        else:
+            COMMAND_COOLDOWNS[key] = new_deadline
+    balance_add(guild_id, user_id, -BUBBLE_TEA_PRICE)
+    mark_cooldowns_dirty()
+    tail = f" Полностью закончились: **{ended}**." if ended else ""
+    return True, (
+        f"✅ Куплен **🧋 Бабл ти** за **{format_monkeys(BUBBLE_TEA_PRICE)}** — "
+        f"все кулдауны команд от 10 минут уменьшены на **10 минут** (затронуто: **{len(affected)}**).{tail}\n"
+        f"🐵 Баланс: **{format_monkeys(balance_get(guild_id, user_id))}**"
+    )
 
 
 def format_price(amount: int) -> str:
@@ -6335,6 +6431,13 @@ def shop_header_text(guild_id: int, user_id: int, category: str, note: str = "")
             "• Чтобы забрать накопленных обезьянок, напиши **`!ловун собрать`**.\n"
             "• Доход и список купленных: **`!ловун доход`**."
         )
+    elif category == "other":
+        intro = (
+            "📦 **Прочее** — полезные товары, которые можно покупать повторно.\n"
+            "• 🎟️ **Лотерейный билет** — **1 000 обезьянок** за штуку. Нажми «Купить» и укажи, сколько билетов нужно.\n"
+            "• 🧋 **Бабл ти** — **500 обезьянок**. Сразу уменьшает все твои активные кулдауны команд с кулдауном от 10 минут на 10 минут.\n"
+            "• Купить можно сколько угодно раз — количество ограничено только балансом."
+        )
     elif category == "rights":
         intro = (
             "🛡️ **Права** — личные привилегии: бот выдаёт их именно тому, кто купил.\n"
@@ -6359,6 +6462,63 @@ def shop_header_text(guild_id: int, user_id: int, category: str, note: str = "")
     return text
 
 
+class ShopTicketModal(discord.ui.Modal):
+    """Окно покупки лотерейных билетов: сколько штук купить."""
+
+    def __init__(self, shop_view: "ShopView") -> None:
+        super().__init__(title="Покупка лотерейных билетов")
+        self.shop_view = shop_view
+        self.quantity_input = discord.ui.TextInput(
+            label="Сколько штук купить?",
+            placeholder="Например: 5 (1 билет = 1 000 обезьянок)",
+            default="1",
+            min_length=1,
+            max_length=9,
+            required=True,
+        )
+        self.add_item(self.quantity_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.shop_view.user.id:
+            try:
+                await interaction.response.send_message(
+                    "🛒 Это чужой магазин! Открой свой: `!магазин`.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        raw = str(self.quantity_input.value or "").strip().replace(" ", "")
+        if not raw.isdigit() or int(raw) < 1:
+            try:
+                await interaction.response.send_message(
+                    "🎟️ Введи целое число билетов от 1.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        ok, note = buy_lottery_tickets(self.shop_view.guild.id, self.shop_view.user.id, int(raw))
+        if not ok:
+            try:
+                await interaction.response.send_message(
+                    note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException:
+                pass
+            return
+        new_view = ShopView(self.shop_view.guild, self.shop_view.user, "other", note=note)
+        new_view.message = getattr(interaction, "message", None) or self.shop_view.message
+        try:
+            await interaction.response.edit_message(view=new_view)
+        except discord.HTTPException:
+            log.exception("Не удалось обновить магазин после покупки билетов")
+            try:
+                await interaction.followup.send(
+                    note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException:
+                pass
+
+
 class ShopView(discord.ui.LayoutView):
     """Магазин на Components V2: цена и кнопка покупки стоят в одной секции рядом с товаром."""
 
@@ -6377,11 +6537,17 @@ class ShopView(discord.ui.LayoutView):
             "lovuny": discord.Color.gold(),
             "boosts": discord.Color.blurple(),
             "rights": discord.Color.green(),
+            "other": discord.Color.teal(),
         }.get(self.category, discord.Color.blurple())
         container = discord.ui.Container(accent_colour=accent)
         container.add_item(discord.ui.TextDisplay(shop_header_text(self.guild.id, self.user.id, self.category, self.note)))
         cat_row = discord.ui.ActionRow()
-        for cat_id, label in (("lovuny", "🐾 Ловуны"), ("boosts", "⭐ Бусты"), ("rights", "🛡️ Права")):
+        for cat_id, label in (
+            ("lovuny", "🐾 Ловуны"),
+            ("boosts", "⭐ Бусты"),
+            ("rights", "🛡️ Права"),
+            ("other", "📦 Прочее"),
+        ):
             cat_button = discord.ui.Button(
                 label=label,
                 style=discord.ButtonStyle.primary if cat_id == self.category else discord.ButtonStyle.secondary,
@@ -6441,6 +6607,31 @@ class ShopView(discord.ui.LayoutView):
                         custom_id=f"shop:{uid}:lovun:{item['id']}",
                     )
                 container.add_item(discord.ui.Section(discord.ui.TextDisplay(stats_text), accessory=buy_button))
+                container.add_item(discord.ui.Separator())
+        elif self.category == "other":
+            ticket_count = int(entry.get("tickets", 0) or 0)
+            active_long = len(bubble_tea_affected_cooldowns(self.guild.id, self.user.id))
+            for item in SHOP_OTHER_ITEMS:
+                if item["id"] == "ticket":
+                    status = f"🎫 У тебя сейчас: **{format_tickets(ticket_count)}**"
+                    button_label = f"🛒 Купить · {format_price(int(item['price']))}"
+                else:
+                    status = f"⏱ Активных кулдаунов от 10 мин: **{active_long}**"
+                    button_label = f"🛒 Купить · {format_price(int(item['price']))}"
+                buy_button = discord.ui.Button(
+                    label=button_label,
+                    style=discord.ButtonStyle.success,
+                    custom_id=f"shop:{uid}:other:{item['id']}",
+                )
+                buy_button.callback = self._make_buy("other", item["id"])
+                container.add_item(discord.ui.Section(
+                    discord.ui.TextDisplay(
+                        f"### {item['emoji']} {item['name']}\n"
+                        f"{item['desc']}\n"
+                        f"💰 Цена: **{format_monkeys(int(item['price']))}** · {status}"
+                    ),
+                    accessory=buy_button,
+                ))
                 container.add_item(discord.ui.Separator())
         elif self.category == "rights":
             owned_rights = set(entry.get("rights") or [])
@@ -6556,6 +6747,14 @@ class ShopView(discord.ui.LayoutView):
                 ok, note = buy_or_upgrade_lovun(self.guild.id, self.user.id, item_id)
             elif kind == "boost":
                 ok, note = buy_or_upgrade_boost(self.guild.id, self.user.id, item_id)
+            elif kind == "other":
+                if item_id == "ticket":
+                    await interaction.response.send_modal(ShopTicketModal(self))
+                    return
+                if item_id == "bubble_tea":
+                    ok, note = buy_bubble_tea(self.guild.id, self.user.id)
+                else:
+                    ok, note = False, "Такого товара нет."
             else:
                 member = self.guild.get_member(self.user.id) if hasattr(self.guild, "get_member") else None
                 member = member or self.user
@@ -6619,6 +6818,8 @@ async def say_shop(ctx: commands.Context, category_raw: str = "") -> None:
         category = "boosts"
     elif word in ("права", "право", "прав", "rights", "right"):
         category = "rights"
+    elif word in ("прочее", "прочие", "другое", "other", "misc", "разное"):
+        category = "other"
     else:
         category = "lovuny"
     view = ShopView(ctx.guild, ctx.author, category)
@@ -6645,20 +6846,20 @@ async def say_shop(ctx: commands.Context, category_raw: str = "") -> None:
     launch.message = message
 
 
-@bot.hybrid_command(name="магазин", description="Магазин: ловуны, бусты и права")
-@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права")
+@bot.hybrid_command(name="магазин", description="Магазин: ловуны, бусты, права и прочее")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права, «прочее» — билеты и Бабл ти")
 async def magazin_cmd(ctx: commands.Context, *, category: str = "") -> None:
     await say_shop(ctx, category)
 
 
-@bot.hybrid_command(name="шоп", description="Магазин: ловуны, бусты и права")
-@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права")
+@bot.hybrid_command(name="шоп", description="Магазин: ловуны, бусты, права и прочее")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права, «прочее» — билеты и Бабл ти")
 async def shop_cmd(ctx: commands.Context, *, category: str = "") -> None:
     await say_shop(ctx, category)
 
 
-@bot.hybrid_command(name="магаз", description="Магазин: ловуны, бусты и права")
-@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права")
+@bot.hybrid_command(name="магаз", description="Магазин: ловуны, бусты, права и прочее")
+@app_commands.describe(category="Пусто — ловуны, «бусты» — бусты, «права» — права, «прочее» — билеты и Бабл ти")
 async def magaz_cmd(ctx: commands.Context, *, category: str = "") -> None:
     await say_shop(ctx, category)
 
