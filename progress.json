@@ -169,12 +169,12 @@
       "work_quota": 0
     },
     "1257434341030625432": {
-      "bank": 7811,
+      "bank": 0,
       "boosts": {},
       "brawl_trophies": 359,
       "burp": 13,
-      "catcher_last": 1798372686.7215989,
-      "catcher_pending": 208.87593643900385,
+      "catcher_last": 1798379551.3964944,
+      "catcher_pending": 218.41020712723298,
       "catcher_total": 0,
       "catchers": [
         "petukh",
@@ -184,7 +184,7 @@
       "jerk": 10876,
       "lovun_stars": {
         "petukh": 2,
-        "sobaka": 1
+        "sobaka": 2
       },
       "pee": 24150,
       "poop": 153175,
