@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-27T11:18:43+00:00",
+  "updated_at": "2026-12-27T11:44:45+00:00",
   "bot": {
     "id": "1584277856643457138",
     "tag": "ZV-DS (бот)#9107"
@@ -440,6 +440,12 @@
       "slash": true
     },
     {
+      "name": "кд",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
       "name": "команды",
       "description": "Список всех команд",
       "prefix": true,
@@ -460,6 +466,18 @@
     {
       "name": "кто",
       "description": "Выбрать случайного участника сервера",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "кулдаун",
+      "description": "",
+      "prefix": true,
+      "slash": true
+    },
+    {
+      "name": "кулдауны",
+      "description": "",
       "prefix": true,
       "slash": true
     },
