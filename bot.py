@@ -252,6 +252,8 @@ MAIN_CHAT_GUILD_ID = 1476682023534854256
 COMMANDS_CHANNEL_ID = 1495521312825933976
 # Бот работает только на основном сервере и тестовом «Сервер медузойд».
 ALLOWED_GUILD_IDS: frozenset[int] = frozenset({1476682023534854256, 1585253400541401131})
+MAIN_GUILD_ID = 1476682023534854256
+MAIN_GUILD = discord.Object(id=MAIN_GUILD_ID)
 MAIN_CHAT_COMMAND_REPLY_TEMPLATE = "Чтобы прописывать команды, зайди в чат {channel}"
 
 
@@ -2966,6 +2968,61 @@ async def balanstrop_ru(ctx: commands.Context) -> None:
     await say_baltop(ctx)
 
 
+def active_user_cooldowns(guild_id: int, user_id: int, now: float | None = None) -> list[tuple[str, float]]:
+    """Активные кулдауны участника на сервере: [(имя команды, осталось секунд)]."""
+    current = time.time() if now is None else float(now)
+    rows: list[tuple[str, float]] = []
+    removed = False
+    for (gid, uid, name), deadline in list(COMMAND_COOLDOWNS.items()):
+        if gid != int(guild_id) or uid != int(user_id):
+            continue
+        left = deadline - current
+        if left <= 0:
+            COMMAND_COOLDOWNS.pop((gid, uid, name), None)
+            removed = True
+            continue
+        rows.append((name, left))
+    if removed:
+        mark_cooldowns_dirty()
+    rows.sort(key=lambda item: (item[1], item[0]))
+    return rows
+
+
+async def say_cooldowns(ctx: commands.Context) -> None:
+    if ctx.guild is None:
+        await ctx.reply("Эта команда работает только на сервере.")
+        return
+    rows = active_user_cooldowns(ctx.guild.id, ctx.author.id)
+    embed = discord.Embed(title="⏳ Активные кулдауны", color=discord.Color.orange())
+    if not rows:
+        embed.description = "Все команды доступны — активных кулдаунов нет."
+    else:
+        lines = [f"Всего активных: **{len(rows)}**", ""]
+        for name, left in rows:
+            lines.append(f"• `!{name}` — **{format_cooldown_left(left)}**")
+        embed.description = "\n".join(lines)
+        embed.set_footer(text="Кулдауны считаются для тебя на этом сервере.")
+    await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.hybrid_command(name="кулдаун", description="Показать твои активные кулдауны и сколько осталось")
+@app_commands.guilds(MAIN_GUILD)
+async def cooldown_cmd(ctx: commands.Context) -> None:
+    await say_cooldowns(ctx)
+
+
+@bot.hybrid_command(name="кд", description="Показать твои активные кулдауны и сколько осталось")
+@app_commands.guilds(MAIN_GUILD)
+async def kd_cmd(ctx: commands.Context) -> None:
+    await say_cooldowns(ctx)
+
+
+@bot.hybrid_command(name="кулдауны", description="Показать твои активные кулдауны и сколько осталось")
+@app_commands.guilds(MAIN_GUILD)
+async def cooldowns_cmd(ctx: commands.Context) -> None:
+    await say_cooldowns(ctx)
+
+
 HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     # (команда, вариации, эмодзи, краткое описание)
     ("привет", "", "👋", "поздороваться"),
@@ -3013,6 +3070,7 @@ HELP_COMMANDS: tuple[tuple[str, str, str, str], ...] = (
     ("билет", "билеты", "🎟️", "сколько у тебя лотерейных билетов"),
     ("билет-открыть", "", "🎟️", "открыть лотерейный билет (3 кнопки, приз до 5 000 обезьянок)"),
     ("магазин", "шоп, магаз", "🛒", "магазин: ловуны, бусты, права и прочее (билеты, Бабл ти)"),
+    ("кулдаун", "кд, кулдауны", "⏳", "список твоих активных кулдаунов и сколько осталось"),
     ("ловун", "", "🐾", "ловуны: доход, улучшение и сбор обезьянок"),
     ("бусты", "", "⭐", "твои активные бусты и их статы"),
     ("команды", "", "📖", "список команд"),
@@ -3051,6 +3109,9 @@ HELP_PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("🎯 Квиз и создатель",
      "Проверь эрудицию и узнай, кто создал бота.",
      ("квиз", "создатель")),
+    ("⏳ Кулдауны",
+     "Показывает все твои активные кулдауны и время до конца.",
+     ("кулдаун",)),
     ("🔞 18+ и прочее",
      "Взрослое, грубое и сама справка.",
      ("67", "порно", "команды")),
@@ -5437,9 +5498,6 @@ async def site_tasks_loop() -> None:
         except Exception:
             log.exception("Ошибка проверки %s", label)
 
-
-MAIN_GUILD_ID = 1476682023534854256
-MAIN_GUILD = discord.Object(id=MAIN_GUILD_ID)
 
 _MAIN_GUILD_SCOPED_COMMANDS: tuple[Any, ...] | None = None
 
