@@ -5414,6 +5414,73 @@ async def announcements_loop() -> None:
         log.exception("Ошибка проверки оповещений с сайта")
 
 
+# ===================== ПОДАРКИ С САЙТА =====================
+
+GIFTS_PATH = os.getenv("GIFTS_PATH", "gifts.json").strip() or "gifts.json"
+GIFTS_DONE_IDS: set[str] = set()
+
+
+async def process_pending_gifts() -> bool:
+    """Обрабатывает заявки на подарки и новогодний подарок из gifts.json."""
+    if bot.store is None or not bot.is_ready():
+        return False
+    text, sha, _etag, _not_modified = await bot.store.get_file(GIFTS_PATH)
+    if not text:
+        return False
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        log.error("%s содержит некорректный JSON", GIFTS_PATH)
+        return False
+    gifts = data.get("gifts") if isinstance(data, dict) else None
+    if not isinstance(gifts, list):
+        return False
+    changed = False
+    for item in gifts:
+        if not isinstance(item, dict) or item.get("status") != "pending":
+            continue
+        key = str(item.get("id") or "")
+        if key and key in GIFTS_DONE_IDS:
+            item["status"] = "done"
+            item["processed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            changed = True
+            continue
+        guild_id = _to_int(item.get("guild_id"))
+        guild = bot.get_guild(guild_id) if guild_id else None
+        ok = False
+        message = "сервер не найден"
+        if guild is not None:
+            try:
+                if str(item.get("type") or "") == "new_year_all":
+                    ok, message = await apply_new_year_gift(guild, item)
+                else:
+                    ok, message = await apply_site_gift(guild, item)
+            except Exception:
+                log.exception("Не удалось обработать подарок с сайта")
+                ok, message = False, "внутренняя ошибка"
+        item["status"] = "done" if ok else "error"
+        if message:
+            item["result"] = str(message)[:300]
+        item["processed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if ok and key:
+            GIFTS_DONE_IDS.add(key)
+            if len(GIFTS_DONE_IDS) > 500:
+                GIFTS_DONE_IDS.clear()
+                GIFTS_DONE_IDS.add(key)
+        changed = True
+    if changed:
+        data["gifts"] = gifts[-100:]
+        saved = await bot.store.put_file(
+            GIFTS_PATH,
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            "Обработка подарков с сайта",
+            sha,
+        )
+        if not saved:
+            log.warning("Не удалось сохранить статусы подарков в %s (конфликт SHA)", GIFTS_PATH)
+    return changed
+
+
 # ===================== ОБЪЕДИНЁННЫЕ ФОНОВЫЕ ЦИКЛЫ (меньше задач и пробуждений) =====================
 
 async def _persist_balances_step() -> None:
@@ -5488,10 +5555,11 @@ async def persist_loop() -> None:
 
 @tasks.loop(seconds=5)
 async def site_tasks_loop() -> None:
-    """Один цикл проверки заявок с сайта вместо двух: билеты и оповещения."""
+    """Один цикл проверки заявок с сайта: билеты, оповещения и подарки."""
     for step, label in (
         (process_pending_ticket_grants, "выдач лотерейных билетов"),
         (process_pending_announcements, "оповещений"),
+        (process_pending_gifts, "подарков с сайта"),
     ):
         try:
             await step()
@@ -6478,6 +6546,341 @@ async def buy_right(guild: Any, member: Any, right_id: str) -> tuple[bool, str]:
     )
 
 
+GIFT_DEFAULT_SENDER = "Всевышняя глава"
+NEW_YEAR_GIFT_MONKEYS = 3000
+NEW_YEAR_GIFT_TICKETS = 5
+
+
+def safe_member_name(member: Any) -> str:
+    return discord.utils.escape_markdown(
+        str(getattr(member, "display_name", None) or getattr(member, "name", None) or getattr(member, "id", "?"))
+    )
+
+
+def shop_gift_item_info(kind: str, item_id: str) -> dict[str, Any] | None:
+    if kind == "lovun":
+        return LOVUN_BY_ID.get(item_id)
+    if kind == "boost":
+        return BOOST_BY_ID.get(item_id)
+    if kind == "right":
+        return RIGHT_BY_ID.get(item_id)
+    if kind == "other":
+        return SHOP_OTHER_BY_ID.get(item_id)
+    return None
+
+
+def bubble_tea_capacity(guild_id: int, user_id: int) -> int:
+    rows = bubble_tea_affected_cooldowns(guild_id, user_id)
+    if not rows:
+        return 0
+    now = time.time()
+    return max(
+        max(1, math.ceil((deadline - now) / BUBBLE_TEA_REDUCTION_SECONDS))
+        for _key, _name, deadline in rows
+    )
+
+
+def apply_bubble_tea_to_user(guild_id: int, user_id: int, times: int = 1) -> int:
+    applied = 0
+    for _ in range(max(1, int(times))):
+        affected = bubble_tea_affected_cooldowns(guild_id, user_id)
+        if not affected:
+            break
+        current = time.time()
+        for key, _name, deadline in affected:
+            new_deadline = deadline - BUBBLE_TEA_REDUCTION_SECONDS
+            if new_deadline <= current:
+                COMMAND_COOLDOWNS.pop(key, None)
+            else:
+                COMMAND_COOLDOWNS[key] = new_deadline
+        applied += 1
+    if applied:
+        mark_cooldowns_dirty()
+    return applied
+
+
+def check_gift_recipient(
+    guild_id: int,
+    member: Any,
+    kind: str,
+    item_id: str,
+    quantity: int = 1,
+) -> tuple[bool, str]:
+    if member is None:
+        return False, "Участник не найден на сервере."
+    if getattr(member, "bot", False):
+        return False, "Ботам подарки не дарят."
+    qty = int(quantity)
+    if qty < 1:
+        return False, "Количество должно быть целым числом от 1."
+    name = safe_member_name(member)
+    if kind in ("lovun", "boost", "right"):
+        item = shop_gift_item_info(kind, item_id)
+        if item is None:
+            return False, "Такого товара нет."
+        if kind == "lovun":
+            entry = progress_get(guild_id, member.id)
+            if item_id in (entry.get("catchers") or []):
+                return False, (
+                    f"У **{name}** уже есть ловун {item['emoji']} **{item['name']}** — подарить нельзя."
+                )
+        elif kind == "boost":
+            level = boost_level(guild_id, member.id, item_id)
+            if level > 0:
+                return False, (
+                    f"У **{name}** уже есть буст {item['emoji']} **{item['name']}** "
+                    f"({shop_stars(level)}, уровень {level}) — подарить нельзя."
+                )
+        else:
+            entry = progress_get(guild_id, member.id)
+            if item_id in (entry.get("rights") or []):
+                return False, (
+                    f"У **{name}** уже есть право {item['emoji']} **{item['name']}** — подарить нельзя."
+                )
+        return True, ""
+    if kind == "other":
+        item = SHOP_OTHER_BY_ID.get(item_id)
+        if item is None:
+            return False, "Такого товара нет."
+        if item_id == "bubble_tea":
+            capacity = bubble_tea_capacity(guild_id, member.id)
+            if capacity <= 0:
+                return False, (
+                    f"У **{name}** нет активных кулдаунов от 10 минут — Бабл ти подарить нельзя."
+                )
+            if qty > capacity:
+                return False, (
+                    f"У **{name}** можно применить максимум **{capacity}** Бабл ти — "
+                    "не хватит активных кулдаунов от 10 минут."
+                )
+        return True, ""
+    if kind == "monkeys":
+        return True, ""
+    return False, "Такой подарок недоступен."
+
+
+async def apply_gift_to_recipient(
+    guild: Any,
+    member: Any,
+    kind: str,
+    item_id: str,
+    quantity: int = 1,
+) -> tuple[bool, str]:
+    guild_id, uid = int(guild.id), int(member.id)
+    qty = max(1, int(quantity))
+    if kind == "lovun":
+        item = LOVUN_BY_ID.get(item_id)
+        if item is None:
+            return False, "Такого ловуна нет."
+        catcher_accrue(guild_id, uid)
+        entry = _progress_ensure(guild_id, uid)
+        if item_id in (entry.get("catchers") or []):
+            return False, "У получателя уже есть этот ловун — подарок не отправлен."
+        entry["catchers"].append(item_id)
+        entry.setdefault("lovun_stars", {})[item_id] = 1
+        if not entry.get("catcher_last"):
+            entry["catcher_last"] = time.time()
+        mark_progress_dirty()
+        return True, (
+            f"{item['emoji']} ловун **{item['name']}** — {lovun_stars(1)} "
+            f"(1/{MAX_LOVUN_STARS}), приносит **{format_monkeys(int(item['rate']))} в час**"
+        )
+    if kind == "boost":
+        item = BOOST_BY_ID.get(item_id)
+        if item is None:
+            return False, "Такого буста нет."
+        entry = _progress_ensure(guild_id, uid)
+        boosts = entry.setdefault("boosts", {})
+        if int(boosts.get(item_id, 0) or 0) > 0:
+            return False, "У получателя уже есть этот буст — подарок не отправлен."
+        boosts[item_id] = 1
+        mark_progress_dirty()
+        return True, (
+            f"{item['emoji']} буст **{item['name']}** — {shop_stars(1)} "
+            f"(1/{MAX_BOOST_STARS}), бонус **{_pct(boost_bonus_value(item, 1))}**"
+        )
+    if kind == "right":
+        item = RIGHT_BY_ID.get(item_id)
+        if item is None:
+            return False, "Такого права нет."
+        entry = _progress_ensure(guild_id, uid)
+        if item_id in (entry.get("rights") or []):
+            return False, "У получателя уже есть это право — подарок не отправлен."
+        ok, error = await apply_right(guild, member, item_id)
+        if not ok:
+            return False, error
+        entry.setdefault("rights", []).append(item_id)
+        mark_progress_dirty()
+        return True, f"{item['emoji']} право **{item['name']}**"
+    if kind == "other":
+        item = SHOP_OTHER_BY_ID.get(item_id)
+        if item is None:
+            return False, "Такого товара нет."
+        if item_id == "ticket":
+            total = progress_add(guild_id, uid, "tickets", qty)
+            return True, (
+                f"🎟️ **{format_tickets(qty)}** "
+                f"(теперь у получателя: **{format_tickets(total)}**)"
+            )
+        if item_id == "bubble_tea":
+            if bubble_tea_capacity(guild_id, uid) < qty:
+                return False, "У получателя недостаточно активных кулдаунов от 10 минут."
+            applied = apply_bubble_tea_to_user(guild_id, uid, qty)
+            if applied <= 0:
+                return False, "У получателя нет активных кулдаунов от 10 минут."
+            return True, (
+                f"🧋 **Бабл ти ×{applied}** — все подходящие кулдауны уменьшены на "
+                f"**{applied * 10} мин**"
+            )
+        return False, "Такого товара нет."
+    if kind == "monkeys":
+        new_balance = balance_add(guild_id, uid, qty)
+        return True, (
+            f"🐵 **{format_monkeys(qty)}** "
+            f"(теперь у получателя: **{format_monkeys(new_balance)}**)"
+        )
+    return False, "Такой подарок недоступен."
+
+
+async def resolve_guild_member(guild: Any, user_id: int) -> Any:
+    member = guild.get_member(int(user_id)) if hasattr(guild, "get_member") else None
+    if member is None:
+        fetch = getattr(guild, "fetch_member", None)
+        if fetch is not None:
+            try:
+                member = await fetch(int(user_id))
+            except Exception:
+                member = None
+    return member
+
+
+async def send_gift_dm(guild: Any, member: Any, sender_label: str, gift_text: str) -> bool:
+    safe_sender = discord.utils.escape_markdown(str(sender_label or GIFT_DEFAULT_SENDER)[:80])
+    text = (
+        "🎁 **Вам подарок!**\n\n"
+        f"**{safe_sender}** подарил(а) тебе:\n{gift_text}\n\n"
+        f"🏠 Сервер: **{discord.utils.escape_markdown(str(getattr(guild, 'name', '')))}**\n"
+        "🎉 Приятного пользования!"
+    )
+    try:
+        await member.send(text, allowed_mentions=discord.AllowedMentions.none())
+        return True
+    except discord.Forbidden:
+        log.warning("Не удалось отправить подарок в ЛС участнику %s (закрыты ЛС)", getattr(member, "id", "?"))
+        return False
+    except discord.HTTPException:
+        log.exception("Ошибка отправки подарка в ЛС участнику %s", getattr(member, "id", "?"))
+        return False
+
+
+async def gift_shop_item(
+    guild: Any,
+    sender: Any,
+    recipient_id: int,
+    kind: str,
+    item_id: str,
+    quantity: int = 1,
+) -> tuple[bool, str]:
+    if kind not in ("lovun", "boost", "right", "other"):
+        return False, "Такой подарок недоступен."
+    item = shop_gift_item_info(kind, item_id)
+    if item is None:
+        return False, "Такого товара нет."
+    qty = max(1, int(quantity)) if kind == "other" else 1
+    member = await resolve_guild_member(guild, int(recipient_id))
+    if member is None:
+        return False, "Участник не найден на сервере."
+    if int(getattr(member, "id", 0)) == int(getattr(sender, "id", 0)):
+        return False, "Нельзя подарить подарок самому себе."
+    ok, error = check_gift_recipient(guild.id, member, kind, item_id, qty)
+    if not ok:
+        return False, error
+    total = int(item["price"]) * qty
+    balance = balance_get(guild.id, sender.id)
+    if balance < total:
+        return False, (
+            f"🐵 Недостаточно обезьянок: подарок стоит **{format_monkeys(total)}**, "
+            f"а на счету **{format_monkeys(balance)}**."
+        )
+    ok, applied_text = await apply_gift_to_recipient(guild, member, kind, item_id, qty)
+    if not ok:
+        return False, applied_text
+    balance_add(guild.id, sender.id, -total)
+    sender_name = getattr(sender, "display_name", None) or getattr(sender, "name", None) or str(sender)
+    dm_ok = await send_gift_dm(guild, member, sender_name, applied_text)
+    note = (
+        f"🎁 Подарок для **{safe_member_name(member)}** отправлен: {applied_text}\n"
+        f"🐵 Баланс: **{format_monkeys(balance_get(guild.id, sender.id))}**"
+    )
+    if not dm_ok:
+        note += "\n⚠️ Не удалось написать получателю в ЛС (возможно, у него закрыты ЛС)."
+    return True, note
+
+
+async def apply_site_gift(guild: Any, item: dict[str, Any]) -> tuple[bool, str]:
+    recipient_id = _to_int(item.get("user_id") or item.get("recipient_id"))
+    if not recipient_id:
+        return False, "не выбран получатель"
+    kind = str(item.get("item_kind") or item.get("kind") or "").strip().lower()
+    item_id = str(item.get("item_id") or "").strip().lower()
+    quantity = max(1, _to_int(item.get("quantity")) or 1)
+    if kind in ("ticket", "tickets"):
+        kind, item_id = "other", "ticket"
+    elif kind == "bubble_tea":
+        kind, item_id = "other", "bubble_tea"
+    member = await resolve_guild_member(guild, recipient_id)
+    if member is None or getattr(member, "bot", False):
+        return False, "участник не найден на сервере"
+    ok, error = check_gift_recipient(guild.id, member, kind, item_id, quantity)
+    if not ok:
+        return False, error
+    ok, applied_text = await apply_gift_to_recipient(guild, member, kind, item_id, quantity)
+    if not ok:
+        return False, applied_text
+    sender_label = str(item.get("sender") or GIFT_DEFAULT_SENDER).strip()[:80] or GIFT_DEFAULT_SENDER
+    dm_ok = await send_gift_dm(guild, member, sender_label, applied_text)
+    if not dm_ok:
+        return True, "подарок выдан, но ЛС получателю не доставлено (закрыты ЛС)"
+    return True, "подарок выдан, ЛС отправлено"
+
+
+async def apply_new_year_gift(guild: Any, item: dict[str, Any]) -> tuple[bool, str]:
+    channel = _announce_channel(guild, item.get("channel_id"))
+    if channel is None:
+        return False, "канал оповещений не найден"
+    members = [m for m in getattr(guild, "members", []) or [] if not getattr(m, "bot", False)]
+    if not members:
+        return False, "на сервере нет участников"
+    sender_label = str(item.get("sender") or GIFT_DEFAULT_SENDER).strip()[:80] or GIFT_DEFAULT_SENDER
+    for member in members:
+        balance_add(guild.id, member.id, NEW_YEAR_GIFT_MONKEYS)
+        progress_add(guild.id, member.id, "tickets", NEW_YEAR_GIFT_TICKETS)
+    removed = False
+    for key in list(COMMAND_COOLDOWNS.keys()):
+        if key[0] == int(guild.id):
+            COMMAND_COOLDOWNS.pop(key, None)
+            removed = True
+    if removed:
+        mark_cooldowns_dirty()
+    safe_sender = discord.utils.escape_markdown(sender_label)
+    text = (
+        f"🎄 **Новогодний подарок от {safe_sender} — всем участникам!**\n\n"
+        "🎁 Что в подарке:\n"
+        f"• 🐵 **{format_monkeys(NEW_YEAR_GIFT_MONKEYS)}** каждому\n"
+        f"• 🎟️ **{format_tickets(NEW_YEAR_GIFT_TICKETS)}** каждому\n"
+        "• ⏳ **Обнуление всех кулдаунов** (если они были)\n\n"
+        f"🎅 **{safe_sender}** подарил(а) этот подарок всем! С праздником! 🎁"
+    )
+    try:
+        await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+    except discord.Forbidden:
+        return False, "нет прав писать в канал оповещений"
+    except discord.HTTPException:
+        log.exception("Не удалось отправить новогоднее оповещение в канал %s", getattr(channel, "id", "?"))
+        return False, "ошибка отправки в канал оповещений"
+    return True, f"подарок выдан всем ({len(members)} чел.)"
+
+
 def shop_header_text(guild_id: int, user_id: int, category: str, note: str = "") -> str:
     if category == "lovuny":
         intro = (
@@ -6577,8 +6980,99 @@ class ShopTicketModal(discord.ui.Modal):
                 pass
 
 
+class ShopGiftModal(discord.ui.Modal):
+    """Окно подарка: выбор участника сервера и (для «Прочего») количества."""
+
+    def __init__(self, shop_view: "ShopView", kind: str, item_id: str) -> None:
+        item = shop_gift_item_info(kind, item_id) or {"name": "подарок"}
+        super().__init__(title=f"Подарить · {item['name']}"[:45])
+        self.shop_view = shop_view
+        self.kind = kind
+        self.item_id = item_id
+        self.user_select = discord.ui.UserSelect(
+            placeholder="Кому подарить? Выбери участника сервера",
+            min_values=1,
+            max_values=1,
+            required=True,
+        )
+        self.add_item(self.user_select)
+        self.quantity_input: discord.ui.TextInput | None = None
+        if kind == "other":
+            price = int(item.get("price") or 0)
+            self.quantity_input = discord.ui.TextInput(
+                label="Сколько штук подарить?",
+                placeholder=f"1 шт = {format_monkeys(price)}",
+                default="1",
+                min_length=1,
+                max_length=9,
+                required=True,
+            )
+            self.add_item(self.quantity_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.shop_view.user.id:
+            try:
+                await interaction.response.send_message(
+                    "🛒 Это чужой магазин! Открой свой: `!магазин`.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        values = list(getattr(self.user_select, "values", []) or [])
+        if not values:
+            try:
+                await interaction.response.send_message(
+                    "🎁 Выбери участника сервера, кому подарить.", ephemeral=True
+                )
+            except discord.HTTPException:
+                pass
+            return
+        qty = 1
+        if self.kind == "other" and self.quantity_input is not None:
+            raw = str(self.quantity_input.value or "").strip().replace(" ", "")
+            if not raw.isdigit() or int(raw) < 1:
+                try:
+                    await interaction.response.send_message(
+                        "🎁 Введи целое число штук от 1.", ephemeral=True
+                    )
+                except discord.HTTPException:
+                    pass
+                return
+            qty = int(raw)
+        ok, note = await gift_shop_item(
+            self.shop_view.guild,
+            self.shop_view.user,
+            int(values[0].id),
+            self.kind,
+            self.item_id,
+            qty,
+        )
+        if not ok:
+            try:
+                await interaction.response.send_message(
+                    note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException:
+                pass
+            return
+        new_view = ShopView(
+            self.shop_view.guild, self.shop_view.user, self.shop_view.category, note=note
+        )
+        new_view.message = getattr(interaction, "message", None) or self.shop_view.message
+        try:
+            await interaction.response.edit_message(view=new_view)
+        except discord.HTTPException:
+            log.exception("Не удалось обновить магазин после подарка")
+            try:
+                await interaction.followup.send(
+                    note, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException:
+                pass
+
+
 class ShopView(discord.ui.LayoutView):
-    """Магазин на Components V2: цена и кнопка покупки стоят в одной секции рядом с товаром."""
+    """Магазин на Components V2: покупка и подарок рядом с товаром."""
 
     def __init__(self, guild: discord.Guild, user: Any, category: str = "lovuny", note: str = "") -> None:
         super().__init__(timeout=900)
@@ -6664,7 +7158,7 @@ class ShopView(discord.ui.LayoutView):
                         disabled=True,
                         custom_id=f"shop:{uid}:lovun:{item['id']}",
                     )
-                container.add_item(discord.ui.Section(discord.ui.TextDisplay(stats_text), accessory=buy_button))
+                self._add_item_actions(container, uid, "lovun", item["id"], stats_text, buy_button)
                 container.add_item(discord.ui.Separator())
         elif self.category == "other":
             ticket_count = int(entry.get("tickets", 0) or 0)
@@ -6682,14 +7176,16 @@ class ShopView(discord.ui.LayoutView):
                     custom_id=f"shop:{uid}:other:{item['id']}",
                 )
                 buy_button.callback = self._make_buy("other", item["id"])
-                container.add_item(discord.ui.Section(
-                    discord.ui.TextDisplay(
-                        f"### {item['emoji']} {item['name']}\n"
-                        f"{item['desc']}\n"
-                        f"💰 Цена: **{format_monkeys(int(item['price']))}** · {status}"
-                    ),
-                    accessory=buy_button,
-                ))
+                self._add_item_actions(
+                    container,
+                    uid,
+                    "other",
+                    item["id"],
+                    f"### {item['emoji']} {item['name']}\n"
+                    f"{item['desc']}\n"
+                    f"💰 Цена: **{format_monkeys(int(item['price']))}** · {status}",
+                    buy_button,
+                )
                 container.add_item(discord.ui.Separator())
         elif self.category == "rights":
             owned_rights = set(entry.get("rights") or [])
@@ -6719,7 +7215,7 @@ class ShopView(discord.ui.LayoutView):
                         custom_id=f"shop:{uid}:right:{item['id']}",
                     )
                     buy_button.callback = self._make_buy("right", item["id"])
-                container.add_item(discord.ui.Section(discord.ui.TextDisplay(stats_text), accessory=buy_button))
+                self._add_item_actions(container, uid, "right", item["id"], stats_text, buy_button)
                 container.add_item(discord.ui.Separator())
         else:
             boosts = entry.get("boosts") or {}
@@ -6769,12 +7265,33 @@ class ShopView(discord.ui.LayoutView):
                         custom_id=f"shop:{uid}:boost:{item['id']}",
                     )
                     buy_button.callback = self._make_buy("boost", item["id"])
-                container.add_item(discord.ui.Section(discord.ui.TextDisplay(stats_text), accessory=buy_button))
+                self._add_item_actions(container, uid, "boost", item["id"], stats_text, buy_button)
                 container.add_item(discord.ui.Separator())
         container.add_item(discord.ui.TextDisplay(
-            "-# Кнопка рядом с товаром — купить, улучшить или прокачать. Открыть магазин заново: `!магазин`."
+            "-# Кнопка рядом с товаром — купить, улучшить или прокачать; кнопка 🎁 — подарить другому участнику. Открыть магазин заново: `!магазин`."
         ))
         self.add_item(container)
+
+    def _add_item_actions(
+        self,
+        container: Any,
+        uid: str,
+        kind: str,
+        item_id: str,
+        stats_text: str,
+        buy_button: discord.ui.Button,
+    ) -> None:
+        container.add_item(discord.ui.TextDisplay(stats_text))
+        row = discord.ui.ActionRow()
+        row.add_item(buy_button)
+        gift_button = discord.ui.Button(
+            label="🎁",
+            style=discord.ButtonStyle.secondary,
+            custom_id=f"shop:{uid}:gift:{kind}:{item_id}",
+        )
+        gift_button.callback = self._make_gift(kind, item_id)
+        row.add_item(gift_button)
+        container.add_item(row)
 
     async def _guard(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user.id:
@@ -6795,6 +7312,13 @@ class ShopView(discord.ui.LayoutView):
             new_view = ShopView(self.guild, self.user, cat_id)
             new_view.message = getattr(interaction, "message", None) or self.message
             await interaction.response.edit_message(view=new_view)
+        return callback
+
+    def _make_gift(self, kind: str, item_id: str):
+        async def callback(interaction: discord.Interaction) -> None:
+            if not await self._guard(interaction):
+                return
+            await interaction.response.send_modal(ShopGiftModal(self, kind, item_id))
         return callback
 
     def _make_buy(self, kind: str, item_id: str):
