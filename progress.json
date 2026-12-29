@@ -169,7 +169,7 @@
       "work_quota": 0
     },
     "1257434341030625432": {
-      "bank": 7887,
+      "bank": 8100,
       "boosts": {},
       "brawl_trophies": 491,
       "burp": 19,
@@ -439,7 +439,7 @@
       "brawl_trophies": 0,
       "burp": 1,
       "catcher_last": 1798481212.3347814,
-      "catcher_pending": 362.83689499282343,
+      "catcher_pending": 362.836895,
       "catcher_total": 0,
       "catchers": [
         "petukh",
