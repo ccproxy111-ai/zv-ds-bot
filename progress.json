@@ -169,13 +169,13 @@
       "work_quota": 0
     },
     "1257434341030625432": {
-      "bank": 8431,
+      "bank": 9026,
       "boosts": {},
       "brawl_trophies": 491,
       "burp": 19,
-      "catcher_last": 1798549233.200848,
-      "catcher_pending": 595.4808833262321,
-      "catcher_total": 0,
+      "catcher_last": 1798549237.4944136,
+      "catcher_pending": 0.4904245829247884,
+      "catcher_total": 595,
       "catchers": [
         "petukh",
         "sobaka"
