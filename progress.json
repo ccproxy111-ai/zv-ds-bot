@@ -434,7 +434,7 @@
       "work_quota": 0
     },
     "705710584997478421": {
-      "bank": 9384,
+      "bank": 1607,
       "boosts": {},
       "brawl_trophies": 0,
       "burp": 1,
@@ -453,7 +453,9 @@
       },
       "pee": 8847,
       "poop": 58041,
-      "rights": [],
+      "rights": [
+        "slowmode"
+      ],
       "tickets": 0,
       "trash": 50990,
       "weight": 3230,
