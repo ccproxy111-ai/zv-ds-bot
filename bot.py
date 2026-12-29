@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import copy
 import difflib
 import gc
 import json
@@ -257,9 +258,10 @@ MAIN_GUILD = discord.Object(id=MAIN_GUILD_ID)
 MAIN_CHAT_COMMAND_REPLY_TEMPLATE = "Чтобы прописывать команды, зайди в чат {channel}"
 
 
-# Картинки к командам лежат в репозитории (images/) и раздаются через GitHub Pages.
+# Картинки к командам лежат в репозитории (images/pixelart/) и раздаются через GitHub Pages.
+# Отдельная папка pixelart — чтобы Discord и браузер сразу подтянули новые пиксель-арт версии.
 # Бот хранит только URL — сами файлы не качаются: 0 байт оперативки и диска бота.
-IMAGES_BASE_URL = os.getenv("IMAGES_BASE_URL", "https://ccproxy111-ai.github.io/zv-ds-bot/images").rstrip("/")
+IMAGES_BASE_URL = os.getenv("IMAGES_BASE_URL", "https://ccproxy111-ai.github.io/zv-ds-bot/images/pixelart").rstrip("/")
 
 
 def _image_url(name: str) -> str:
@@ -1783,6 +1785,108 @@ def suggest_command_name(name: str) -> str | None:
 
 COMMAND_NAME_CHAR_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9]")
 
+# Раскладка: если команду набрали не переключив язык, переводим буквы туда-обратно.
+# Например, «!привет» на английской раскладке выглядит как «!ghbdtn», а «!кд» — как «!rl».
+_KEYBOARD_EN_TO_RU_CHARS = {
+    "q": "й", "w": "ц", "e": "у", "r": "к", "t": "е", "y": "н", "u": "г",
+    "i": "ш", "o": "щ", "p": "з", "[": "х", "]": "ъ", "a": "ф", "s": "ы",
+    "d": "в", "f": "а", "g": "п", "h": "р", "j": "о", "k": "л", "l": "д",
+    ";": "ж", "'": "э", "z": "я", "x": "ч", "c": "с", "v": "м", "b": "и",
+    "n": "т", "m": "ь", ",": "б", ".": "ю", "/": ".", "`": "ё",
+}
+_KEYBOARD_RU_TO_EN_CHARS = {ru: en for en, ru in _KEYBOARD_EN_TO_RU_CHARS.items()}
+_KEYBOARD_EN_TO_RU = str.maketrans(_KEYBOARD_EN_TO_RU_CHARS)
+_KEYBOARD_RU_TO_EN = str.maketrans(_KEYBOARD_RU_TO_EN_CHARS)
+_LAYOUT_COMMAND_RE = re.compile(r"^(\s*)([!/])([ \t]*)(\S+)(.*)$", re.DOTALL)
+
+
+def layout_word_variants(word: str) -> list[str]:
+    """Возвращает исходное слово и его варианты в другой раскладке."""
+    key = word.casefold()
+    variants = [key]
+    for translated in (key.translate(_KEYBOARD_EN_TO_RU), key.translate(_KEYBOARD_RU_TO_EN)):
+        if translated not in variants:
+            variants.append(translated)
+    return variants
+
+
+def _find_command_with_layout(command_map: Any, word: str) -> tuple[Any | None, bool]:
+    key = word.casefold()
+    command = command_map.get(key)
+    if command is not None:
+        return command, False
+    for variant in layout_word_variants(key)[1:]:
+        command = command_map.get(variant)
+        if command is not None:
+            return command, True
+    return None, False
+
+
+def normalize_command_layout(content: str) -> str:
+    """Приводит команду с неверной раскладкой к нормальному виду.
+
+    Поддерживаются верхнеуровневые команды, алиасы, подкоманды групп
+    (например, «!биз топ» → «!,bp njgs») и составная «!билет открыть».
+    Аргументы после команды не изменяются.
+    """
+    text = content or ""
+    match = _LAYOUT_COMMAND_RE.match(text)
+    if match is None:
+        return text
+    lead, prefix, gap, first, tail = match.groups()
+    if prefix not in UNKNOWN_COMMAND_PREFIXES:
+        return text
+    command_map = getattr(bot, "all_commands", None)
+    if not command_map:
+        return text
+    command, changed = _find_command_with_layout(command_map, first)
+    if command is None:
+        return text
+    parts = [command.name]
+    remaining = tail
+    current = command
+    while hasattr(current, "all_commands"):
+        sub_match = re.match(r"^([ \t]+)(\S+)(.*)$", remaining, flags=re.DOTALL)
+        if sub_match is None:
+            break
+        separator, token, after = sub_match.groups()
+        subcommand, sub_changed = _find_command_with_layout(current.all_commands, token)
+        if subcommand is None:
+            break
+        parts.append(subcommand.name)
+        if sub_changed:
+            changed = True
+        current = subcommand
+        remaining = after
+    if current.name in ("билет", "билеты") and not hasattr(current, "all_commands"):
+        extra_match = re.match(r"^([ \t]+)(\S+)(.*)$", remaining, flags=re.DOTALL)
+        if extra_match is not None:
+            _separator, token, after = extra_match.groups()
+            if token.casefold() != "открыть" and "открыть" in layout_word_variants(token):
+                parts.append("открыть")
+                changed = True
+                remaining = after
+    if not changed:
+        return text
+    return f"{lead}{prefix}{gap}{' '.join(parts)}{remaining}"
+
+
+def _clone_message_with_content(message: Any, content: str) -> Any:
+    if getattr(message, "content", None) == content:
+        return message
+    clone = copy.copy(message)
+    clone.content = content
+    return clone
+
+
+async def get_command_context(message: Any, normalized_content: str) -> commands.Context:
+    """Создаёт контекст команды с учётом раскладки; для текстового «/» использует префикс «!»."""
+    content = normalized_content
+    if content.startswith("/"):
+        content = f"{bot.command_prefix}{content[1:]}"
+    origin = _clone_message_with_content(message, content)
+    return await bot.get_context(origin)
+
 
 def parse_command_token(content: str) -> tuple[str, str] | None:
     """Возвращает (префикс, имя_команды) или None."""
@@ -1870,9 +1974,10 @@ async def on_message(message: discord.Message) -> None:
     stripped = content.strip()
     if not stripped and not message.attachments:
         return
-    parsed = parse_command_token(content) if content[:1] in UNKNOWN_COMMAND_PREFIXES else None
+    effective_content = normalize_command_layout(content)
+    parsed = parse_command_token(effective_content) if effective_content[:1] in UNKNOWN_COMMAND_PREFIXES else None
     guild_cfg = guild_config(message.guild.id)
-    ticket_open = is_ticket_open_text(content)
+    ticket_open = is_ticket_open_text(effective_content)
     # Основной чат: сообщения-команды на «!» и «/» удаляем и пишем автору приватно
     # (в ветке «Уведомление», её видит только автор), куда идти за командами.
     if content[:1] in UNKNOWN_COMMAND_PREFIXES and is_main_chat(message.channel):
@@ -1893,13 +1998,13 @@ async def on_message(message: discord.Message) -> None:
         return
     # «!билет открыть» / «!билеты открыть» — отдельная команда «билет-открыть»
     if ticket_open:
-        ctx = await bot.get_context(message)
+        ctx = await get_command_context(message, effective_content)
         if await check_named_cooldown(ctx, TICKET_OPEN_COMMAND_NAME):
             await say_open_ticket(ctx)
         return
 
-    if content.startswith(bot.command_prefix):
-        ctx = await bot.get_context(message)
+    if effective_content.startswith(bot.command_prefix):
+        ctx = await get_command_context(message, effective_content)
         if ctx.valid:
             await bot.invoke(ctx)
             return
@@ -1907,7 +2012,12 @@ async def on_message(message: discord.Message) -> None:
         if reply_text:
             await message.reply(reply_text, allowed_mentions=discord.AllowedMentions.none())
             return
-    elif content.startswith("/"):
+    elif effective_content.startswith("/"):
+        if effective_content != content and parsed is not None and parsed[1].casefold() in known_command_names():
+            ctx = await get_command_context(message, effective_content)
+            if ctx.valid:
+                await bot.invoke(ctx)
+                return
         reply_text = build_unknown_command_reply(content, parsed)
         if reply_text:
             await message.reply(reply_text, allowed_mentions=discord.AllowedMentions.none())
