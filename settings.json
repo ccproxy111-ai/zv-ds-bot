@@ -176,7 +176,12 @@
       "casino_police": 5,
       "robbery_fine": 25,
       "steal_success": 40,
-      "chat_reply": 30
+      "chat_reply": 30,
+      "lottery_weight_0": 45,
+      "lottery_weight_2": 10,
+      "lottery_weight_3": 4,
+      "lottery_weight_4": 2,
+      "lottery_weight_5": 0.7
     }
   },
   "1585253400541401131": {
