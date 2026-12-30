@@ -19,7 +19,7 @@
       "trash": 0,
       "weight": 31966,
       "work_level": 2,
-      "work_quota": 14
+      "work_quota": 15
     },
     "1069994346960662550": {
       "bank": 0,
@@ -174,7 +174,7 @@
       "brawl_trophies": 526,
       "burp": 22,
       "catcher_last": 1798549237.4944136,
-      "catcher_pending": 0.4904245829247884,
+      "catcher_pending": 0.490425,
       "catcher_total": 595,
       "catchers": [
         "petukh",
@@ -348,7 +348,7 @@
       "brawl_trophies": 21,
       "burp": 3,
       "catcher_last": 1798542109.845749,
-      "catcher_pending": 0.8831631779708573,
+      "catcher_pending": 0.883163,
       "catcher_total": 201,
       "catchers": [
         "petukh"
